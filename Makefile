@@ -33,10 +33,12 @@ SIMOBJS=actsim.o core.o main.o \
 	ext_ctl.o
 
 # the program: main() and the VPI provider
-OBJS=$(SIMOBJS) actsim_main.o vpi_actsim.o
+VPIOBJS=vpi_objects.o vpi_run.o vpi_chan.o vpi_api.o
+
+OBJS=$(SIMOBJS) actsim_main.o $(VPIOBJS)
 
 # sources that are in vpi/
-VPISRC=vpi/ext_ctl.cc vpi/vpi_actsim.cc
+VPISRC=vpi/ext_ctl.cc $(VPIOBJS:%.o=vpi/%.cc)
 
 SRCS=$(filter-out $(notdir $(VPISRC)),$(OBJS:.o=.cc)) $(VPISRC)
 
