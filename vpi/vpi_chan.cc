@@ -47,13 +47,21 @@ typedef std::vector<std::string> chan_word;	// one bit string per field
  * already waiting, and otherwise is left posted on the channel, where
  * probes of the design see it, until the design completes it and wakes
  * this object up.
+ *
+ * A port whose end in the design is circuits is wires (wc != NULL):
+ * the simulation has no channel for it, or one that nothing can send
+ * or receive on. There this object runs the methods of the channel
+ * type on the wires, again as a CHP process does (the fragmented
+ * channels of ChpSim): set, send_up, send_rest to send a word and get,
+ * recv_up, recv_rest to receive one. A method that waits for a wire is
+ * taken up again when one of the wires of the port changes.
  */
 class VpiChan : public ActSimDES {
 public:
   VpiChan () {
     to_dut = false; off = -1; dtype = NULL; valid = NULL; ready = NULL;
     dead = false; posted = false; v = false; have_hold = false;
-    reported = false;
+    reported = false; wc = NULL; wst = 0; wust = 0; said_x = false;
   }
   ~VpiChan () { }
   int Step (Event *ev);
@@ -72,7 +80,19 @@ public:
   void clear ();
   void edge (void);
 
+  /* a port in wires */
+  act_channel_state *wc;	// made here; holds the map of the wires
+  std::vector<int> wires;	// their global offsets
+  bool wire_init (void);
+  void wire_check (void);
+  void wire_run (void);
+
 private:
+  int wst;			// 0, or the method of a send/receive: 1..3
+  int wust;			// where that method goes on
+  std::vector<int> idle_x;	// wires that this end leaves X when idle
+  bool said_x;
+  void wire_post (void);
   bool dead;			// cannot be driven
   bool reported;		// said so
   bool posted;			// a send/receive is waiting on the channel
@@ -111,6 +131,109 @@ void VpiChan::clear ()
   q.clear ();
   v = false;
   have_hold = false;
+  wst = 0;
+  wust = 0;
+}
+
+/*
+ * The design was (re)built: the wires of the port get the values that
+ * its channel type gives an idle sender or receiver. Called in reset
+ * mode, before the design's own initialization.
+ */
+bool VpiChan::wire_init (void)
+{
+  if (!wc) return false;
+  /* both belong to the simulation that is gone */
+  wc->_dummy = NULL;
+  glob_sim->registerFragmented (wc->ct);
+  wc->cm = glob_sim->getFragmented (wc->ct);
+  if (wc->cm->runMethod (glob_sim, wc, to_dut ? ACT_METHOD_SEND_INIT :
+			 ACT_METHOD_RECV_INIT, 0) != -1) {
+    fprintf (stderr, "actsim-vpi: channel `%s': the %s method of its type "
+	     "did not finish\n", path.c_str (),
+	     to_dut ? "send_init" : "recv_init");
+  }
+  idle_x.clear ();
+  for (size_t i = 0; i < wires.size (); i++) {
+    if (glob_sim->getBool (wires[i]) == 2) idle_x.push_back (wires[i]);
+  }
+  return true;
+}
+
+/*
+ * After the initialization of the design: its circuits drive some of
+ * the wires that this end does not. If every one of them is still X
+ * the circuits were not reset, and no handshake will ever complete.
+ */
+void VpiChan::wire_check (void)
+{
+  if (!wc || said_x || idle_x.empty ()) return;
+  for (size_t i = 0; i < idle_x.size (); i++) {
+    if (glob_sim->getBool (idle_x[i]) != 2) return;
+  }
+  said_x = true;
+  printf ("actsim-vpi: WARNING: channel port `%s': the wires that the design "
+	  "drives are X after its initialization, so nothing will go through "
+	  "it. Are its circuits reset? (an Initialize block that pulses the "
+	  "reset signal)\n", path.c_str ());
+}
+
+/* start sending the next word, or a receive, unless one is under way */
+void VpiChan::wire_post (void)
+{
+  if (wst != 0) return;
+  if (to_dut) {
+    if (q.empty ()) return;
+    expr_multires m (dtype);
+    encode (q.front (), m);
+    wc->data = m;
+  }
+  else if (have_hold) {
+    return;
+  }
+  wst = 1;
+  wust = 0;
+  wire_run ();
+}
+
+/* go on with the handshake as far as the wires allow */
+void VpiChan::wire_run (void)
+{
+  static const int send[3] =
+    { ACT_METHOD_SET, ACT_METHOD_SEND_UP, ACT_METHOD_SEND_REST };
+  static const int recv[3] =
+    { ACT_METHOD_GET, ACT_METHOD_RECV_UP, ACT_METHOD_RECV_REST };
+
+  while (wst != 0) {
+    int at = wc->cm->runMethod (glob_sim, wc, (to_dut ? send : recv)[wst - 1],
+				wust);
+    if (at != -1) {
+      /* waits for a wire */
+      wust = at;
+      return;
+    }
+    wust = 0;
+    if (!to_dut && wst == 1) {
+      /* the word is read, and is there for the pins at once, as the
+	 word of a waiting CHP sender is; the rest acknowledges it */
+      decode (wc->data, hold);
+      have_hold = true;
+    }
+    if (wst < 3) {
+      wst++;
+      continue;
+    }
+    wst = 0;
+    if (to_dut) {
+      q.pop_front ();
+      if (!q.empty ()) {
+	expr_multires m (dtype);
+	encode (q.front (), m);
+	wc->data = m;
+	wst = 1;
+      }
+    }
+  }
 }
 
 bool VpiChan::usable (act_channel_state *c)
@@ -168,6 +291,10 @@ void VpiChan::decode (expr_multires &m, chan_word &w)
 void VpiChan::post (void)
 {
   if (dead || posted) return;
+  if (wc) {
+    wire_post ();
+    return;
+  }
   act_channel_state *c = glob_sim->getChan (off);
   if (!usable (c)) return;
 
@@ -303,6 +430,22 @@ void _chan_edge (void)
   }
 }
 
+/* a wire of the port changed */
+void _chan_wire_changed (VpiChan *ch)
+{
+  ch->wire_run ();
+}
+
+/* ActSimCore::extInit: see wire_init */
+static int _chan_wire_init (void)
+{
+  int n = 0;
+  for (size_t i = 0; i < vpi.chans.size (); i++) {
+    if (vpi.chans[i]->wire_init ()) n++;
+  }
+  return n > 0 ? 1 : 0;
+}
+
 /* the design was re-initialized: its channels are empty again */
 void _chan_reset (void)
 {
@@ -310,6 +453,7 @@ void _chan_reset (void)
   for (size_t i = 0; i < vpi.chans.size (); i++) {
     VpiChan *ch = vpi.chans[i];
     ch->clear ();
+    ch->wire_check ();
     _virt_set (ch->to_dut ? ch->ready : ch->valid, "0");
   }
 }
@@ -355,6 +499,63 @@ static void _chan_skip (const std::string &path, const char *why)
 {
   printf ("actsim-vpi: channel port `%s' is not shown as pins: %s\n",
 	  path.c_str (), why);
+}
+
+/* sim_extChannel asks for a wire of the port, named within its type */
+static int _chan_wire (ActId *id, void *cookie)
+{
+  VpiChan *ch = (VpiChan *) cookie;
+  char buf[1024];
+  int type, off;
+
+  id->sPrint (buf, 1024);
+  std::string name = ch->path + "." + buf;
+  if (!actsim_ext_lookup (name.c_str (), &type, &off) || type != 0) {
+    return -1;
+  }
+  for (size_t i = 0; i < ch->wires.size (); i++) {
+    if (ch->wires[i] == off) return off;
+  }
+  ch->wires.push_back (off);
+  return off;
+}
+
+/*
+ * The port has no channel in the simulation. If its type says how a
+ * CHP process talks to it over its wires, and the design has those
+ * wires, the port is driven that way. Returns NULL, or why not.
+ */
+static const char *_chan_in_wires (VpiChan *ch, InstType *it)
+{
+  Channel *ct = dynamic_cast<Channel *> (it->BaseType ());
+  if (!ct) {
+    return "nothing in the design uses it";
+  }
+  if (ch->dtype) {
+    return "it is implemented in circuits and carries a structure";
+  }
+  ActId *id = ActId::parseId (ch->path.c_str ());
+  if (!id) {
+    return "nothing in the design uses it";
+  }
+  ch->wc = sim_extChannel (glob_sim, ct, id, _chan_wire, ch);
+  delete id;
+  if (ch->wires.empty ()) {
+    return "nothing in the design uses it";
+  }
+  glob_sim->registerFragmented (ct);
+  ch->wc->cm = glob_sim->getFragmented (ct);
+  if (ch->to_dut ? !ch->wc->cm->haveSend () : !ch->wc->cm->haveRecv ()) {
+    return ch->to_dut ?
+      "it is implemented in circuits and its type has no send methods" :
+      "it is implemented in circuits and its type has no receive methods";
+  }
+  for (size_t i = 0; i < ch->wires.size (); i++) {
+    NodeSub *n = _node_sub (0, ch->wires[i]);
+    n->wire_of = ch;
+    glob_sim->extWatch (0, ch->wires[i], n);
+  }
+  return NULL;
 }
 
 static bool _chan_add (const std::string &path, InstType *it, bool is_elem)
@@ -419,12 +620,25 @@ static bool _chan_add (const std::string &path, InstType *it, bool is_elem)
       return false;
     }
   }
-  if (!actsim_ext_lookup_chan (path.c_str (), &off)) {
-    _chan_skip (path, "nothing in the design uses it");
-    delete ch;
-    return false;
+  /*
+   * The design's end of the port is circuits when the simulation has no
+   * channel for it, or has one that is marked so: 1 when circuits
+   * receive on it, 2 when they send (see ActSimCore::checkFragmentation).
+   */
+  bool in_circuits = true;
+  if (actsim_ext_lookup_chan (path.c_str (), &off)) {
+    ch->off = off;
+    in_circuits =
+      (glob_sim->getChan (off)->fragmented == (ch->to_dut ? 0x1 : 0x2));
   }
-  ch->off = off;
+  if (in_circuits) {
+    const char *why = _chan_in_wires (ch, it);
+    if (why) {
+      _chan_skip (path, why);
+      delete ch;
+      return false;
+    }
+  }
 
   VScope *sc = new VScope ();
   sc->path = path;
@@ -465,6 +679,7 @@ void _chan_setup (void)
 {
   Process *p = vpi.top->proc;
   int n = 0;
+  int in_wires = 0;
   for (int i = 0; i < p->getNumPorts (); i++) {
     InstType *it = p->getPortType (i);
     if (!it || !TypeFactory::isChanType (it)) continue;
@@ -483,6 +698,21 @@ void _chan_setup (void)
   printf ("actsim-vpi: %d channel port%s of `%s' shown as %s/%s pins, "
 	  "clock `%s'\n", n, n == 1 ? "" : "s", vpi.top_name.c_str (),
 	  vpi.pin_valid.c_str (), vpi.pin_ready.c_str (), vpi.clk_sig->path.c_str ());
+  for (size_t i = 0; i < vpi.chans.size (); i++) {
+    if (vpi.chans[i]->wc) in_wires++;
+  }
+  if (in_wires > 0) {
+    /* the design was initialized with these wires undriven: once more,
+       with the values of idle senders and receivers on them */
+    printf ("actsim-vpi: %d of them %s implemented in circuits: driven "
+	    "through the methods of the channel type; the design is "
+	    "initialized again\n", in_wires, in_wires == 1 ? "is" : "are");
+    ActSimCore::extInit = _chan_wire_init;
+    actsim_ext_reset ();
+    for (size_t i = 0; i < vpi.chans.size (); i++) {
+      vpi.chans[i]->wire_check ();
+    }
+  }
   fflush (stdout);
 }
 

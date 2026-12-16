@@ -59,24 +59,25 @@ static void _ext_changed (void *cookie)
   }
 }
 
+/* the record of a simulation variable, made when there is none */
+NodeSub *_node_sub (int type, int off)
+{
+  unsigned long key = ((unsigned long) type) | (((unsigned long) off) << 2);
+  std::map<unsigned long, NodeSub *>::iterator it = vpi.subs.find (key);
+  if (it != vpi.subs.end ()) {
+    return it->second;
+  }
+  NodeSub *n = new NodeSub (type, off);
+  vpi.subs[key] = n;
+  return n;
+}
+
 void _subscribe (VSig *s)
 {
   if (s->subscribed || s->virt) return;
   int type = s->is_int ? 1 : 0;
   for (size_t i = 0; i < s->offs.size (); i++) {
-    unsigned long key = ((unsigned long) type) | (((unsigned long) s->offs[i]) << 2);
-    NodeSub *n;
-    std::map<unsigned long, NodeSub *>::iterator it = vpi.subs.find (key);
-    if (it == vpi.subs.end ()) {
-      n = new NodeSub ();
-      n->type = type;
-      n->off = s->offs[i];
-      n->queued = false;
-      vpi.subs[key] = n;
-    }
-    else {
-      n = it->second;
-    }
+    NodeSub *n = _node_sub (type, s->offs[i]);
     /* (re)attach: a NodeSub without signals is detached, not freed */
     glob_sim->extWatch (type, s->offs[i], n);
     n->sigs.push_back (s);
@@ -100,7 +101,7 @@ static void _unsubscribe (VSig *s)
       }
     }
     /* the NodeSub stays allocated: it may be sitting in vpi.pending */
-    if (n->sigs.empty ()) {
+    if (n->sigs.empty () && !n->wire_of) {
       glob_sim->extUnwatch (type, s->offs[i]);
     }
   }
@@ -169,6 +170,10 @@ static void _dispatch_changes (void)
     for (size_t i = 0; i < nodes.size (); i++) {
       NodeSub *n = nodes[i];
       n->queued = false;
+      if (n->wire_of) {
+	/* a handshake on the wires of a channel port may go on */
+	_chan_wire_changed (n->wire_of);
+      }
       for (size_t j = 0; j < n->sigs.size (); j++) {
 	if (!n->sigs[j]->queued) {
 	  n->sigs[j]->queued = true;
@@ -268,8 +273,9 @@ static void _do_reset (void)
 
   vpi.reset_req = false;
   vpi.in_reset = true;
-  actsim_ext_reset ();
+  int done = actsim_ext_reset ();
   vpi.in_reset = false;
+  if (!done) return;
   _chan_reset ();
 
   for (std::map<unsigned long, NodeSub *>::iterator it = vpi.subs.begin ();

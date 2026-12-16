@@ -115,6 +115,7 @@ char *ActSimCore::_trname[TRACE_NUM_FORMATS] =
 
 
 void (*ActSimCore::extChanged) (void *) = NULL;
+int (*ActSimCore::extInit) (void) = NULL;
 
 /* kept out of line: the callers only test _ext_n */
 void ActSimCore::extWatch (int type, unsigned long off, void *cookie)

@@ -16,6 +16,13 @@
 #                     also with a port depth of 1 and with random delays
 #      test_mix.py    a design with its own clock next to channel ports,
 #                     active-low reset made by actsim (mix.act)
+#      test_wire.py   channel ports that the design implements in circuits:
+#                     a design in production rules (wire.act with its
+#                     reset, also with a port depth of 1), the same gates
+#                     as the refinement of a CHP process, the form that
+#                     synthesis writes (wire_ref.act), and the design
+#                     without the reset of its circuits, where all tests
+#                     but one must fail
 #
 # The simulator is $ACTSIM if set, else the one built in ../.., else the
 # installed one. bench.act is not a test: it is a workload for timing actsim
@@ -107,5 +114,16 @@ ct chan_random test_chan "TESTS=13 PASS=13 FAIL=0" \
 
 ct mix test_mix "TESTS=1 PASS=1 FAIL=0" \
    --dut mix --source "$HERE/mix.act" --clock clk --reset rst_n=0 --prelude 'set clk 0'
+
+ct wire test_wire "TESTS=5 PASS=5 FAIL=0" \
+   --dut wfifo --source "$HERE/wire_reset.act" --clock clk --reset rst
+CHAN_DEPTH=1 ct wire_depth1 test_wire "TESTS=5 PASS=5 FAIL=0" \
+   --dut wfifo --source "$HERE/wire_reset.act" --clock clk --reset rst --chan-depth 1
+ct wire_ref test_wire "TESTS=5 PASS=5 FAIL=0" \
+   --dut pipe_impl --source "$HERE/wire_ref.act" --clock clk --reset rst --sim-arg=-ref=1
+ct wire_random test_wire "TESTS=5 PASS=5 FAIL=0" \
+   --dut wfifo --source "$HERE/wire_reset.act" --clock clk --reset rst --random --seed 1
+ct wire_noreset test_wire "TESTS=5 PASS=1 FAIL=4" \
+   --dut wfifo --source "$HERE/wire.act" --clock clk --reset rst
 
 exit $fail

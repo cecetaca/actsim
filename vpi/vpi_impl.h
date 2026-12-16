@@ -85,6 +85,8 @@ struct NodeSub {
   int off;
   bool queued;
   std::vector<VSig *> sigs;
+  VpiChan *wire_of;		// channel port that this wire belongs to
+  NodeSub (int t, int o) { type = t; off = o; queued = false; wire_of = NULL; }
 };
 
 struct VSig : public VObj {
@@ -226,6 +228,7 @@ bool _value_to_bits (VSig *s, p_vpi_value v, std::string &bits);
 /* vpi_run.cc */
 void _warn_once (bool *flag, const char *msg);
 void _fill_time (p_vpi_time t);
+NodeSub *_node_sub (int type, int off);
 void _subscribe (VSig *s);
 void _reap_sig (VSig *s);
 void _timer_arm (VCb *cb);
@@ -235,6 +238,7 @@ void _apply_deferred (void);
 void _chan_setup (void);
 void _chan_edge (void);
 void _chan_reset (void);
+void _chan_wire_changed (VpiChan *ch);
 
 } /* namespace actvpi */
 

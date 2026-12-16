@@ -71,7 +71,7 @@ in `$(SIM_BUILD)`) work as usual. The variables specific to actsim:
 | Variable | Meaning |
 |---|---|
 | `ACT_SOURCES` | The ACT file that defines the process; any further files are only dependencies of the Makefile (ACT imports them) |
-| `ACT_TOPLEVEL` | The ACT process to simulate (it may be in a namespace, `ns::proc`). Without it, the process is `$(COCOTB_TOPLEVEL)` |
+| `ACT_TOPLEVEL` | The ACT process to simulate (it may be in a namespace, `ns::proc`). Without it, the process is `$(COCOTB_TOPLEVEL)`. A process that `ACT_SOURCES` imports instead of defining is taken as it is named, without template arguments |
 | `ACT_INCLUDE_DIRS` | Folders added to `ACT_PATH` |
 | `ACT_CONF` | Extra actsim configuration files |
 | `ACTSIM` | The actsim binary |
@@ -193,7 +193,55 @@ delay settings are involved.
 Not shown as pins, each with a line in the log at start-up: a channel port
 without a direction (`chan(T) c`), a two-way (exchange) channel, a
 structure that holds an array, and a port that nothing in the design uses.
-For a channel implemented at the circuit level, see [Limits](#limits).
+
+### A design in circuits
+
+The same test also runs on the design after synthesis, simulated at the
+level of its production rules. Only the Makefile differs, here for
+`examples/fifo` synthesized with `synth2 -F ring -C bd2` (`make PRS=1`
+there does all of it):
+
+    ACT_SOURCES  = fifo_prs.act       # imports the output of synthesis, see below
+    ACT_TOPLEVEL = ring_fifo_38_4     # the process that synthesis wrote for fifo<8>
+    SIM_ARGS     = -ref=1             # actsim: simulate the refinement, not the CHP
+
+After synthesis a channel port is a set of wires (request, acknowledge and
+data for bundled data; rails and enable for dual rail), and its type says
+in its `methods` how a CHP process sends and receives on them. The layer
+runs those methods on the wires of the port, as actsim does for a CHP
+process that talks to a circuit, and shows the testbench the same
+valid/ready/data pins as before. The log says so at start-up:
+
+    actsim-vpi: 2 of them are implemented in circuits: driven through the
+    methods of the channel type; the design is initialized again
+
+- **The circuits need their reset.** In ACT that is a global `Initialize`
+  block, which the file written by synthesis does not have. The source of
+  the run is therefore a small file that imports it and adds the block (the
+  top process then comes from an import, and is taken as it is named):
+
+      import "fifo_syn.act";
+      Initialize { actions { Reset+ }; actions { Reset- } }
+
+  The block cannot be in the CHP source: actsim stops when nothing in the
+  design uses `Reset`. Without it every gate stays unknown, the layer
+  warns (`the wires that the design drives are X after its
+  initialization`), and no word moves. `ACTSIM_RESET` works as for CHP:
+  the design is built again and the block runs again.
+- **The channel type must have the methods**: `send_init`, `set`,
+  `send_up`, `send_rest` for a port the design receives on, `recv_init`,
+  `get`, `recv_up`, `recv_rest` for one it sends on. The types of ACT's
+  synthesis libraries have them. A port whose type lacks them is reported
+  and not shown, and so is a circuit-level channel that carries a
+  structure.
+- **Random delays** (`ACTSIM_RANDOM`) are for circuits that do not depend
+  on delays, such as QDI ones. A bundled-data design relies on its delay
+  lines: with random gate delays it delivers wrong data, in plain actsim
+  too.
+- A word the design offers on its wires is on the pins at the next clock
+  edge, and the acknowledge follows; a word from the testbench is sent as
+  soon as the wires allow. As with CHP, a circuit that keeps up moves one
+  word per clock cycle.
 
 ### Time
 
@@ -240,10 +288,14 @@ prints one line:
   holds reset active, the next test's reset pulse is not a change and does
   nothing; pulse inactive first in that case.
 - A design with a global `Initialize { }` block, or with channels split
-  into wires, takes simulated time to initialize (1 ns for the two-block
-  `Initialize` of `vpi/test/rinit.act`). Timers that expire during that time
+  into wires, takes simulated time to initialize (1 ns for a two-block
+  `Initialize`, plus the time its gates need to settle: 33 ns for the slow
+  ring of `vpi/test/rinit.act`). Timers that expire during that time
   fire right after it, so the clock edge in progress is stretched once.
 - The design is built again from the elaborated netlist on every reset.
+- It is initialized with its own delays also when random delays are on, as
+  at start-up, where actsim initializes the design before any command. The
+  random delays apply again from the end of the initialization.
 
 ## Limits
 
@@ -263,13 +315,11 @@ prints one line:
   state in actsim.
 - **Structure-typed ports** (a `deftype` bundle of wires as a port) are not
   visible yet.
-- **Circuit-level channels.** A channel port whose wires are driven by
-  production rules cannot be driven by the layer, which says so in the log
-  when the first word should move. CHP processes between such ports and
-  the top level (`*[ s?x; dut.s!x ]`) would let actsim's own channel code
-  do the wire-level handshake; this is untested (a first try with a
-  hand-written dual-rail pipeline did not work, and the same pipeline also
-  failed without VPI).
+- **Circuit-level channels** are driven through the methods of their type
+  (see [A design in circuits](#a-design-in-circuits)). Not handled: a type
+  without those methods, a circuit-level channel that carries a structure,
+  and a channel that circuits use at both ends or that CHP and circuits
+  share at the design's end.
 - **The pins made by the layer are not in the VCD** (`clk`, `rst`, valid,
   ready, data): `WAVES=1` dumps the design, where the same words appear on
   the channels themselves.
@@ -284,6 +334,11 @@ prints one line:
     make ACTSIM=<binary>
     make ACTSIM=<binary> ACTSIM_RANDOM=1 ACTSIM_SEED=3
     make ACTSIM=<binary> WAVES=1
+    make ACTSIM=<binary> PRS=1       # the FIFO as circuits; needs ACT's synth2
+
+With `PRS=1` the Makefile has `synth2` write the circuits of the FIFO (ring
+synthesis, two-phase bundled data) and runs the same test on them: see
+[A design in circuits](#a-design-in-circuits).
 
 The two taxi examples need a taxi checkout that has ACT ports of the modules
 under `src/cndm/act` (`TAXI=<path>`). The same Makefile and the same,
@@ -313,9 +368,15 @@ must fail:
 | Channel ports of every kind, `test_chan.py` | 13 of 13; also with depth 1, and with random delays, seeds 1-5 |
 | same, depth 1 while the test expects 2 | the capacity test and the two throughput tests fail, as they must |
 | A design with its own clock next to channel ports, active-low reset made by actsim, `test_mix.py` | 1 of 1 |
+| Channel ports in circuits, `test_wire.py`: a hand-written dual-rail (one-of-four) buffer in production rules; the same gates connected wire by wire as the refinement of a CHP process, with `-ref=1` | 5 of 5 each; also with depth 1 and with random delays, seeds 1-5 |
+| same, without the `Initialize` block that resets the circuits | 4 of 5 fail (by their time limit), and the layer names the ports whose wires stayed X |
 | Six deliberately broken builds of the layer (pins changing before the clock's callbacks, probes not told, `ready` never dropping, output word not held, reset not clearing the ports) | each one is caught: tests fail or the run hangs and is stopped |
+| Eleven more, in the code for circuit-level ports and in the reset (wires not watched or not initialized, either kind of circuit-level port refused, a send cut short, a handshake left half done by a reset, the word held back until the acknowledge, timers or time lost at a reset, a re-initialization with random delays, an imported top process refused) | each one is caught |
 | `examples/fifo` | 12 of 12; also with random delays, seeds 1-5, and through the runner class |
 | same, mistyped clock or reset name, or no reset | 0 of 12: the test does not find its signal |
+| `examples/fifo` as circuits, `make PRS=1` (`synth2 -F ring -C bd2`, simulated with `-ref=1`) | 12 of 12; with two data bits swapped in its datapath, 11 of 12 fail |
+| same FIFO synthesized as QDI circuits (`synth2 -F sdt -C qdi`) | 12 of 12; also with random delays, seeds 1-5 |
+| the bd2 circuits with random delays | 11 of 12 fail, as they must: plain actsim also delivers wrong words then |
 | taxi `test_taxi_axis_register.py`, `SIM=actsim` / `SIM=verilator`, same Makefile | 9 of 9 / 9 of 9 |
 | same test through pytest (9 parameter sets: DATA_W 8/16/32 x REG_TYPE) | all 9 sets pass |
 | same test, random delays, seeds 1-5 | 9 of 9 each |
@@ -330,7 +391,8 @@ The cost of the VPI hooks with VPI not loaded was about 3% in an earlier
 measurement (6.35 s -> 6.52 s CHP, 4.02 s -> 4.11 s PRS, 40 M steps of
 `vpi/test/bench.act`).
 
-Not tried: cocotb 1.x, `pip install`, circuit-level designs.
+Not tried: cocotb 1.x, `pip install`, circuit-level designs larger than
+the FIFO, circuit-level channels of other families than the three above.
 
 ## Known issues in actsim found on the way (not changed here)
 

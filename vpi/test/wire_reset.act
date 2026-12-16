@@ -1,0 +1,10 @@
+/*
+ * The design of wire.act with the reset of its circuits: the top-level
+ * process comes from the import.
+ */
+import "wire.act";
+
+Initialize {
+  actions { Reset+ };
+  actions { Reset- }
+}

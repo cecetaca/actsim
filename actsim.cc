@@ -204,6 +204,11 @@ void ActSim::runInit ()
     }
   }
 
+  /*-- and the wires that external code drives --*/
+  if (extInit && (*extInit) ()) {
+    fragmented_set = 1;
+  }
+
   /* -- initialize blocks -- */
 
   config_set_default_int ("sim.reset_rounds", 100);

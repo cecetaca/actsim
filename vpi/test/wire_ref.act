@@ -1,0 +1,80 @@
+/*
+ * A design in the form that synthesis writes, for test_wire.py: CHP
+ * processes, and for each one a process derived from it whose ports are
+ * the circuit-level channel type and whose body is a refinement. Here
+ * the refinement connects the wires of the ports, one by one, to gates
+ * with plain Boolean ports, as the cells of a synthesis library are
+ * connected. It is simulated with -ref=1, which selects the
+ * refinements. The simulation then has no channel at all for a port of
+ * pipe_impl, only its wires. (In wire.act, whose gates take the channel
+ * as a whole, it has one, marked as being in circuits.)
+ *
+ * Without -ref=1 actsim would simulate the CHP, but stops: the Reset of
+ * the Initialize block is not used by a design without circuits.
+ */
+import "wire.act";
+
+defproc buf (chan?(int<2>) i; chan!(int<2>) o)
+{
+  int<2> x;
+  chp {
+    *[ i?x; o!x ]
+  }
+}
+
+defproc pipe (chan?(int<2>) s; chan!(int<2>) m)
+{
+  buf b;
+  b.i = s;
+  b.o = m;
+}
+
+/* the half buffer of wire.act, on wires */
+defproc wchb_gates (bool? ld[4]; bool! le; bool! rd[4]; bool? re)
+{
+  bool _r[4];
+  prs {
+    (i:4:
+      re & ld[i] & ~Reset -> _r[i]-
+      ~re & ~ld[i] | Reset -> _r[i]+
+      _r[i] => rd[i]-
+    )
+    (&i:4: _r[i]) => le+
+  }
+}
+
+defproc buf_impl <: buf ()
++{
+  e1of4 i;
+  e1of4 o;
+}
+{
+  refine {
+    wchb_gates g[2];
+    g[0].ld = i.d;
+    g[0].le = i.e;
+    g[0].rd = g[1].ld;
+    g[0].re = g[1].le;
+    g[1].rd = o.d;
+    g[1].re = o.e;
+  }
+}
+
+defproc pipe_impl <: pipe ()
++{
+  e1of4 s;
+  e1of4 m;
+}
+{
+  refine +{
+    buf_impl b;
+  }
+  {
+    { 1 = 1 : "nothing to add" };
+  }
+}
+
+Initialize {
+  actions { Reset+ };
+  actions { Reset- }
+}

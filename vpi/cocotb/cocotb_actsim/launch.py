@@ -107,10 +107,16 @@ def top_expression(
     """The process expression for actsim (``top<1,2>``) and the unused parameters."""
     params = template_params(source, top)
     if params is None:
-        raise LaunchError(
-            f"{source} does not define process `{top}' (COCOTB_TOPLEVEL); "
-            "the top process must be in the first ACT source"
-        )
+        text = _strip_comments(Path(source).read_text())
+        if not re.search(r"^\s*import\b", text, flags=re.M):
+            raise LaunchError(
+                f"{source} does not define process `{top}' (COCOTB_TOPLEVEL "
+                "or ACT_TOPLEVEL) and imports nothing"
+            )
+        # the process comes from an import (a file that only adds the reset
+        # of a synthesized design, say): it is taken as it is named,
+        # without template arguments
+        return top, sorted(parameters)
     names = [n for n, _ in params]
     missing = [n for n in names if n not in parameters]
     if missing:

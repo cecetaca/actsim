@@ -1,0 +1,11 @@
+/*
+ * The FIFO as circuits, for `make PRS=1': the file that synth2 writes
+ * from fifo.act (see the Makefile), as it is, plus the reset of its
+ * circuits, which a file written by synthesis does not have.
+ */
+import "fifo_syn.act";
+
+Initialize {
+  actions { Reset+ };
+  actions { Reset- }
+}

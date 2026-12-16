@@ -1,0 +1,65 @@
+/*
+ * A design in production rules whose channel ports are wires, for
+ * test_wire.py. Nothing in it is CHP, so the simulation has no channel
+ * for a port: actsim drives the wires of each port through the methods
+ * of its channel type, and shows the port as valid/ready pins.
+ *
+ * This file has no Initialize block, so its circuits are never reset:
+ * wire_reset.act adds one. Simulated as it is, the design must be
+ * reported and every test must fail.
+ */
+bool Reset;
+
+/* two bits, one of four, four phase: d[i] high sends i; e is the enable */
+defchan e1of4 <: chan(int<2>) (bool?! d[4]; bool!? e)
+{
+  methods {
+    send_init { (,i:4: d[i]-) }
+    set       { [([]i:4: self = i -> d[i]+)] }
+    send_up   { [~e] }
+    send_rest { (,i:4: d[i]-); [e] }
+
+    recv_init { e+ }
+    get       { [([]i:4: d[i] -> self := i)] }
+    recv_up   { e- }
+    recv_rest { [(&i:4: ~d[i])]; e+ }
+  }
+}
+
+/* a channel type that only says how to receive: no good for an input */
+defchan ronly <: chan(bool) (bool?! v; bool!? a)
+{
+  methods {
+    recv_init { a- }
+    get       { [v]; self := true }
+    recv_up   { a+ }
+    recv_rest { [~v]; a- }
+  }
+}
+
+/* one place: a weak-condition half buffer */
+defproc wchb (e1of4? l; e1of4! r)
+{
+  bool _r[4];
+  prs {
+    (i:4:
+      r.e & l.d[i] & ~Reset -> _r[i]-
+      ~r.e & ~l.d[i] | Reset -> _r[i]+
+      _r[i] => r.d[i]-
+    )
+    (&i:4: _r[i]) => l.e+
+  }
+}
+
+defproc wfifo (e1of4? s; e1of4! m; ronly? x)
+{
+  wchb b[2];
+  b[0].l = s;
+  b[0].r = b[1].l;
+  b[1].r = m;
+
+  /* a circuit that receives on x */
+  prs {
+    x.v => x.a+
+  }
+}

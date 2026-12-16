@@ -22,7 +22,7 @@ actsim meets VPI in two roles, both in this folder:
 | `vpi_impl.h` | The host's data structures, shared by its four files |
 | `vpi_objects.cc` | The design as VPI objects (table at its top), and their values |
 | `vpi_run.cc` | Callbacks, the run loop (the order within a time step is at its top), the `vpi_` commands |
-| `vpi_chan.cc` | Channel ports shown as valid/ready pins |
+| `vpi_chan.cc` | Channel ports shown as valid/ready pins: CHP channels, and ports that the design implements in wires, driven through the methods of their channel type |
 | `vpi_api.cc` | The VPI functions |
 | `vpi_user.h` | The standard VPI header (IEEE 1800) |
 | `cocotb/` | The cocotb side: Makefile, launcher, examples |
@@ -33,7 +33,10 @@ The top-level Makefile compiles the host into actsim. Outside this folder
 the change is small: `main.cc` has the `-l` option and its start-up code in
 functions of their own (`actsim_setup`, `actsim_cli_init`, ...), with
 `main()` in `actsim_main.cc`; `core.cc`/`actsim.h` have a hook that reports
-value changes (one untaken branch when nothing listens).
+value changes (one untaken branch when nothing listens) and one called
+while the design is initialized (`extInit`); `channel.cc` has
+`sim_extChannel`, which gives code outside the design the wires that the
+methods of a channel type name.
 
 ## Commands of the host
 

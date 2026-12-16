@@ -22,6 +22,10 @@
 #include "actsim.h"
 #include "chpsim.h"
 
+/* set while sim_extChannel records a channel: who finds its wires */
+static int (*_ext_wire) (ActId *, void *) = NULL;
+static void *_ext_wire_cookie = NULL;
+
 static void _hse_record_ids (act_channel_state *ch,
 			     ActSimCore *sc, ActSimObj *c,
 			     ActId *ch_name,
@@ -43,6 +47,11 @@ static void _hse_record_ids (act_channel_state *ch,
     bool found;
     
     b = ihash_add (ch->fH, (long)ac);
+
+    if (_ext_wire) {
+      b->i = (*_ext_wire) (id, _ext_wire_cookie);
+      return;
+    }
 
     ActId *tmp = ch_name;
     while (tmp->Rest()) {
@@ -266,6 +275,46 @@ void sim_recordChannel (ActSimCore *sc, ActSimObj *c, ActId *id)
       }
     }
   }
+}
+
+/*
+ * A channel state for code outside the design that wants to be the CHP
+ * end of a channel whose other end is circuits (the VPI layer, for a
+ * port of the top level; a channel that only circuits use may have no
+ * state in the simulation at all). The caller runs the methods of the
+ * channel type on it, as ChpSim does for a fragmented channel, and
+ * keeps it across simulations. `wire' is called once for each wire
+ * the methods name (an id within the channel type) and returns the
+ * global offset of that Boolean, or -1 if it is not in the simulation.
+ * The caller sets the `cm' field (ActSimCore::getFragmented), for
+ * each simulation the state is used with.
+ */
+act_channel_state *sim_extChannel (ActSimCore *sc, Channel *ct, ActId *id,
+				   int (*wire) (ActId *, void *), void *cookie)
+{
+  expr_multires vinit;
+  act_channel_state *ch = new act_channel_state (vinit);
+
+  ch->ct = ct;
+  ch->inst_id = id->Clone ();
+  ch->fH = ihash_new (4);
+
+  _ext_wire = wire;
+  _ext_wire_cookie = cookie;
+  for (int i=0; i < ACT_NUM_STD_METHODS; i++) {
+    act_chp_lang_t *x = ct->getMethod (i);
+    if (x) {
+      _hse_record_ids (ch, sc, NULL, id, x);
+    }
+  }
+  for (int i=0; i < ACT_NUM_EXPR_METHODS; i++) {
+    Expr *e = ct->geteMethod (i+ACT_NUM_STD_METHODS);
+    if (e) {
+      _hse_record_ids (ch, sc, NULL, id, e);
+    }
+  }
+  _ext_wire = NULL;
+  return ch;
 }
 
 			     

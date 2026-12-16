@@ -368,6 +368,15 @@ class ActSimCore {
   static void (*extChanged) (void *cookie);
 
   /*
+   * Called by runInit in reset mode, after the fragmented channels of
+   * the design have been initialized and before the Initialize blocks
+   * run: external code that drives wires of the design (the VPI layer,
+   * for channel ports implemented in circuits) gives them their
+   * initial values here. Returns 1 if it changed anything.
+   */
+  static int (*extInit) (void);
+
+  /*
    * What the user set up on a simulation and that must survive when
    * the simulation is rebuilt in place (see actsim_ext_reset):
    * watch, trace and break points, external observers, open trace
@@ -879,6 +888,8 @@ private:
 };
 
 void sim_recordChannel (ActSimCore *sc, ActSimObj *c, ActId *id);
+act_channel_state *sim_extChannel (ActSimCore *sc, Channel *ct, ActId *id,
+				   int (*wire) (ActId *, void *), void *cookie);
 void actsim_close_log (void);
 void actsim_set_log (FILE *fp);
 void actsim_log (const char *s, ...);
