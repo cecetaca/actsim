@@ -33,3 +33,6 @@ __pycache__/
 sim_build/
 results.xml
 vpi/test/runs/
+vpi/plugin/test/runs/
+vpi/plugin/libactsimvpi.a
+vpi/plugin/libactsimvpi.so

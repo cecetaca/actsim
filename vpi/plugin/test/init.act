@@ -1,0 +1,35 @@
+/*
+ * A design whose initialization takes simulated time (the global
+ * Initialize block pulses Reset): actsim's clock is ahead of the
+ * Verilog time when $actsim returns, and the two have to be lined up.
+ * (The design of ../../test/rinit.act.)
+ */
+bool Reset;
+
+defproc ctr (bool clk, rst; int<8> q)
+{
+  chp {
+    q := 0;
+    *[ [clk]; [ rst -> skip [] ~rst -> q := q + 1 ]; [~clk] ]
+  }
+}
+
+defproc stage (bool ok)
+{
+  bool x;
+  prs {
+    Reset => x-
+    x => ok-
+  }
+}
+
+defproc init (bool clk, rst; int<8> q; bool ok)
+{
+  ctr c(clk, rst, q);
+  stage s(ok);
+}
+
+Initialize {
+  actions { Reset+ };
+  actions { Reset- }
+}

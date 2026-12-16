@@ -356,5 +356,5 @@ Not tried: cocotb 1.x, `pip install`, the cocotb 2.x runner class
   terms need a look before this goes upstream.
 - Later options: the clock, reset and channel pins in the VCD; structure-typed
   ports; circuit-level channel ports; a table of name changes instead of a
-  renaming wrapper; the plug-in role (actsim inside a Verilog or SPICE host,
-  as legacy prsim's `vcsprsim` did); cocotb 1.7.
+  renaming wrapper; cocotb 1.7. (The plug-in role, actsim inside a Verilog
+  simulator as prsim was by `vcsprsim`, is in `../plugin`.)

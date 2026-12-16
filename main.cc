@@ -108,6 +108,12 @@ int actsim_interrupted (void)
   return LispInterruptExecution ? 1 : 0;
 }
 
+/*
+ * ACTSIM_PLUGIN: this file is being compiled for the library that a
+ * Verilog simulator loads (vpi/plugin). There actsim is a guest: it has
+ * no main() and it is not a VPI provider.
+ */
+#ifndef ACTSIM_PLUGIN
 int process_vpi_run (int argc, char **argv)
 {
   if (argc != 1) {
@@ -177,6 +183,7 @@ int process_vpi_chan_depth (int argc, char **argv)
   }
   return LISP_RET_TRUE;
 }
+#endif /* !ACTSIM_PLUGIN */
 
 int process_cycle (int argc, char **argv)
 {
@@ -975,6 +982,29 @@ int actsim_ext_lookup_chan (const char *s, int *poffset)
     return 0;
   }
   return ret;
+}
+
+/*
+ * Returns the declared width of the integer "s", or -1 if "s" is not
+ * an integer. (The state of an integer is 1 bit wide until the
+ * variable is first assigned, so the width has to come from the type.)
+ */
+int actsim_ext_int_width (const char *s)
+{
+  int w = -1;
+  ActId *id;
+  Array *aref = NULL;
+
+  if (!glob_top) return -1;
+  id = my_parse_id (s);
+  if (!id) return -1;
+  InstType *it = glob_top->CurScope()->FullLookup (id, &aref);
+  if (it && TypeFactory::isIntType (it) && !TypeFactory::isParamType (it)
+      && !TypeFactory::isChanType (it)) {
+    w = TypeFactory::bitWidth (it);
+  }
+  delete id;
+  return w;
 }
 
 static void _ext_propagate (int type, int offset)
@@ -2398,11 +2428,13 @@ struct LispCliCommand Cmds[] = {
   { "step", "[n] - run the next [n] events", process_step },
   { "advance", "<delay> - run for <delay> time", process_advance },
   { "cycle", "- run until simulation stops", process_cycle },
+#ifndef ACTSIM_PLUGIN
   { "vpi_run", "- hand the simulation to the VPI applications loaded with -l", process_vpi_run },
   { "vpi_reset_on", "<name> [0|1] - during vpi_run, re-initialize the design when the VPI application drives <name> to the level (default 1)", process_vpi_reset_on },
   { "vpi_clock", "<name> - show the channel ports of the top-level process to the VPI application as valid/ready pins, clocked by the rising edges of <name>", process_vpi_clock },
   { "vpi_chan_pins", "<valid> <ready> <data> - names of the pins of a channel port (before vpi_clock; default: valid ready data)", process_vpi_chan_pins },
   { "vpi_chan_depth", "<n> - words a channel port takes from its pins ahead of the design before ready drops (default 2)", process_vpi_chan_depth },
+#endif
 
   { "pending", "- dump pending events", process_pending },
   
@@ -2481,10 +2513,17 @@ Process *actsim_top()
 
 int debug_metrics;
 
-int main (int argc, char **argv)
+/*
+ * Everything from the command line to a simulation that is ready to
+ * run: the ACT library and its options, actsim's own options, the
+ * design, the simulation object and its initialization. Shared by
+ * main() and by the plug-in for Verilog simulators (vpi/plugin), which
+ * passes the arguments of its $actsim task. Returns the -l options.
+ */
+list_t *actsim_setup (int argc, char **argv)
 {
   const char *metrics_tech_name;
-  
+
   config_set_default_int ("sim.chp.default_delay", 10);
   config_set_default_int ("sim.chp.default_energy", 0);
   config_set_default_real ("sim.chp.default_leakage", 0);
@@ -2632,6 +2671,41 @@ int main (int argc, char **argv)
   glob_sim->runInit ();
   ActExclConstraint::_sc = glob_sim;
 
+  return vpi_libs;
+}
+
+#ifdef ACTSIM_PLUGIN
+
+/* the commands of the prompt, without a terminal */
+void actsim_cli_init (void)
+{
+  LispInit ();
+  LispCliInitPlain ("", Cmds, sizeof (Cmds)/sizeof (Cmds[0]));
+}
+
+/* run one line of commands as if typed at the prompt */
+void actsim_cli_run (const char *cmd)
+{
+  char *buf;
+  FILE *fp;
+  int len = strlen (cmd);
+
+  MALLOC (buf, char, len + 2);
+  snprintf (buf, len + 2, "%s\n", cmd);
+  fp = fmemopen (buf, len + 1, "r");
+  if (fp) {
+    LispCliRun (fp);
+    fclose (fp);
+  }
+  FREE (buf);
+  clr_interrupt ();
+}
+
+#else
+
+int main (int argc, char **argv)
+{
+  list_t *vpi_libs = actsim_setup (argc, argv);
 
   signal (SIGINT, signal_handler);
 
@@ -2659,3 +2733,4 @@ int main (int argc, char **argv)
 
   return 0;
 }
+#endif /* ACTSIM_PLUGIN */

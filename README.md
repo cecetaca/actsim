@@ -62,3 +62,4 @@ The VPI functions provided are the ones [cocotb](https://www.cocotb.org) uses, s
    * The `vpi/` directory holds it: see [vpi/README.md](vpi/README.md). The provider is `vpi/vpi_actsim.cc`; the comment at its top describes what a VPI application sees and the scheduling within a time step; `help` at the actsim prompt lists the `vpi_` commands.
    * `vpi/cocotb/` has the cocotb side (Makefile, launcher, examples) and the documentation: see [vpi/cocotb/README.md](vpi/cocotb/README.md).
    * Tests are in `vpi/test/` (`run.sh`); they are not part of `test/run.sh`.
+   * `vpi/plugin/` is the opposite role: actsim as a plug-in of a Verilog simulator (VCS), the actsim version of `vcsprsim`, for simulating ACT and Verilog blocks together. See [vpi/plugin/README.md](vpi/plugin/README.md).

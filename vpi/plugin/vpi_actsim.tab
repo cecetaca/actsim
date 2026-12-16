@@ -1,0 +1,6 @@
+$actsim		call=process_actsim acc+=rw,wn,cbk:*
+$to_actsim	call=process_to_actsim acc+=rw,wn,cbk:*
+$to_actsim_vec	call=process_to_actsim_vec acc+=rw,wn,cbk:*
+$from_actsim	call=process_from_actsim acc+=rw,wn,cbk:*
+$from_actsim_vec	call=process_from_actsim_vec acc+=rw,wn,cbk:*
+$actsim_cmd	call=process_actsim_cmd

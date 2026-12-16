@@ -1,0 +1,12 @@
+/*
+ * The demo of vcsprsim: two inverters in actsim; the Verilog testbench
+ * closes the ring (a <= #100 ~c), so the oscillation crosses the two
+ * simulators in both directions.
+ */
+defproc ring (bool a, b, c)
+{
+  prs {
+    a => b-
+    b => c-
+  }
+}

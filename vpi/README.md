@@ -12,10 +12,13 @@ unchanged and a cocotb testbench can drive an ACT design.
 | `vpi_user.h` | The standard VPI header (IEEE 1800) |
 | `cocotb/` | The cocotb side: Makefile, launcher, examples. Its [README](cocotb/README.md) is the documentation, written from the point of view of a testbench |
 | `test/` | Tests of the provider: `run.sh` |
+| `plugin/` | The opposite role: actsim as a plug-in of a Verilog simulator (VCS), the actsim version of `vcsprsim`. See its [README](plugin/README.md) |
 
 The rest of the change is small and outside this folder: the `-l` option and
 the commands below in `main.cc`, and a hook in `core.cc`/`actsim.h` that
-reports value changes (one untaken branch when no application is loaded).
+reports value changes (one untaken branch when nothing listens). `main.cc`
+also has its start-up code in a function of its own (`actsim_setup`), which
+the plug-in calls.
 
 ## Commands
 
@@ -31,8 +34,10 @@ reports value changes (one untaken branch when no application is loaded).
 The other commands (`random`, `vcd_start`, `set`, ...) can be given before
 `vpi_run`, in a script or at the prompt.
 
-## Not here
+## The two roles
 
-The opposite role, actsim as a plug-in of a host simulator (a Verilog or
-SPICE simulator that owns time, as legacy prsim's `vcsprsim` did), is not
-implemented.
+`vpi_actsim.cc` makes actsim the host: it owns time, and a VPI application
+(cocotb) is loaded into it. `plugin/` is the opposite: a Verilog simulator
+owns time and actsim is loaded into it, as prsim was by `vcsprsim`. A
+Verilog simulator cannot be hosted the way cocotb is, so mixing ACT and
+Verilog blocks in one simulation goes through the plug-in.
