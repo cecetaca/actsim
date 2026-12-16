@@ -1,26 +1,41 @@
 # VPI for actsim
 
-actsim can host a VPI application: `actsim -l <lib>` loads a shared library
-with the standard `vlog_startup_routines`, and the command `vpi_run` hands
-the simulation to it. The functions provided are the ones
-[cocotb](https://www.cocotb.org) uses, so cocotb's stock VPI library loads
-unchanged and a cocotb testbench can drive an ACT design.
+actsim meets VPI in two roles, both in this folder:
+
+- **Host** (VPI provider). `actsim -l <lib>` loads a VPI application (a
+  shared library with the standard `vlog_startup_routines`), and the command
+  `vpi_run` hands the simulation to it. actsim owns time. The functions
+  provided are the ones
+  [cocotb](https://www.cocotb.org) uses, so cocotb's stock VPI library loads
+  unchanged and a cocotb testbench can drive an ACT design: see
+  [cocotb/README.md](cocotb/README.md).
+- **Plug-in.** A Verilog simulator owns time and actsim is loaded into it,
+  as prsim was by `vcsprsim`: see [plugin/README.md](plugin/README.md). A
+  Verilog simulator cannot be hosted the way cocotb is, so mixing ACT and
+  Verilog blocks in one simulation goes through the plug-in.
+
+## Files
 
 | Path | What |
 |---|---|
-| `vpi_actsim.cc` | The provider, compiled into actsim by the Makefile one level up. The comment at its top describes what a VPI application sees and the scheduling within a time step |
+| `ext_ctl.h`, `ext_ctl.cc` | What both roles use of the simulator: look up, drive and reset the variables of a simulation from outside the command prompt. The header is the whole interface between the VPI code and the rest of actsim |
+| `vpi_impl.h` | The host's data structures, shared by its four files |
+| `vpi_objects.cc` | The design as VPI objects (table at its top), and their values |
+| `vpi_run.cc` | Callbacks, the run loop (the order within a time step is at its top), the `vpi_` commands |
+| `vpi_chan.cc` | Channel ports shown as valid/ready pins |
+| `vpi_api.cc` | The VPI functions |
 | `vpi_user.h` | The standard VPI header (IEEE 1800) |
-| `cocotb/` | The cocotb side: Makefile, launcher, examples. Its [README](cocotb/README.md) is the documentation, written from the point of view of a testbench |
-| `test/` | Tests of the provider: `run.sh` |
-| `plugin/` | The opposite role: actsim as a plug-in of a Verilog simulator (VCS), the actsim version of `vcsprsim`. See its [README](plugin/README.md) |
+| `cocotb/` | The cocotb side: Makefile, launcher, examples |
+| `test/` | Tests of the host: `run.sh` (not part of actsim's `test/run.sh`) |
+| `plugin/` | The plug-in, its tests, and its own Makefile |
 
-The rest of the change is small and outside this folder: the `-l` option and
-the commands below in `main.cc`, and a hook in `core.cc`/`actsim.h` that
-reports value changes (one untaken branch when nothing listens). `main.cc`
-also has its start-up code in a function of its own (`actsim_setup`), which
-the plug-in calls.
+The top-level Makefile compiles the host into actsim. Outside this folder
+the change is small: `main.cc` has the `-l` option and its start-up code in
+functions of their own (`actsim_setup`, `actsim_cli_init`, ...), with
+`main()` in `actsim_main.cc`; `core.cc`/`actsim.h` have a hook that reports
+value changes (one untaken branch when nothing listens).
 
-## Commands
+## Commands of the host
 
 | Command | Meaning |
 |---|---|
@@ -33,11 +48,3 @@ the plug-in calls.
 
 The other commands (`random`, `vcd_start`, `set`, ...) can be given before
 `vpi_run`, in a script or at the prompt.
-
-## The two roles
-
-`vpi_actsim.cc` makes actsim the host: it owns time, and a VPI application
-(cocotb) is loaded into it. `plugin/` is the opposite: a Verilog simulator
-owns time and actsim is loaded into it, as prsim was by `vcsprsim`. A
-Verilog simulator cannot be hosted the way cocotb is, so mixing ACT and
-Verilog blocks in one simulation goes through the plug-in.

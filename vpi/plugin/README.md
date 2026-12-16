@@ -6,11 +6,13 @@ an ACT design next to it, and a few system tasks tie signals of the two
 together. Use it to simulate ACT blocks together with Verilog ones, or
 behind anything the Verilog simulator connects to.
 
-(The other direction, actsim hosting a VPI application such as cocotb, is
-`../vpi_actsim.cc`. The two are separate: this folder does not use it.)
+(The other role, actsim hosting a VPI application such as cocotb, is one
+folder up. The two share `../ext_ctl.h` and nothing else.)
 
-`vpi_actsim_plugin.cc` follows vcsprsim's `vpi_prsim.c` function by
-function, with `prsim` renamed to `actsim`.
+`vpi_actsim_plugin.cc` follows vcsprsim's `vpi_prsim.c`: the same functions
+under the same names, with `prsim` renamed to `actsim`, so the two files can
+be read side by side. What `vpi_prsim.c` wrote out once per task is written
+once (`pli_get_names`, `register_vec`).
 
 ## The tasks
 
@@ -59,14 +61,15 @@ is lined up with the Verilog time of that call.
 
 ## Build and use with VCS
 
-    ./configure                      # at the top of the actsim checkout
+    ./configure && make              # actsim, at the top of the checkout
     cd vpi/plugin
     make depend && make              # libactsimvpi.a
 
     vcs -full64 +vpi -P vpi_actsim.tab tb.v libactsimvpi.a `make -s libs`
     ./simv
 
-The library holds the simulator and the plug-in, and is linked into `simv`.
+The library holds the plug-in and the simulator (the objects of the
+top-level build, which therefore comes first), and is linked into `simv`.
 `make libs` prints the ACT libraries that have to follow it.
 `vpi_actsim.tab` names the tasks for VCS and gives them the access they
 need (read, write and callbacks on the signals), so no debug option is
@@ -110,5 +113,4 @@ have; it has not been tried.
 
 Not connected: channels. A CHP design is reached through its `bool` and
 `int` ports. The layer that shows channel ports as valid/ready pins
-(`vpi_clock` in `../vpi_actsim.cc`) is part of the VPI provider and is not
-available here yet.
+(`../vpi_chan.cc`) is part of the host role and is not available here yet.

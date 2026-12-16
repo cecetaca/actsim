@@ -57,9 +57,6 @@ More information on running a simulation is [available](https://avlsi.csl.yale.e
 ### VPI and cocotb
 
 `actsim -l <lib>` loads a VPI application (a shared library with the standard `vlog_startup_routines`), and the command `vpi_run` runs the simulation under it.
-The VPI functions provided are the ones [cocotb](https://www.cocotb.org) uses, so that a cocotb testbench written for the Verilog version of a design can be run on its ACT version: channel ports of the top-level process can be shown to the testbench as clocked valid/ready pins (`vpi_clock`), and a reset signal can re-initialize the design (`vpi_reset_on`).
-
-   * The `vpi/` directory holds it: see [vpi/README.md](vpi/README.md). The provider is `vpi/vpi_actsim.cc`; the comment at its top describes what a VPI application sees and the scheduling within a time step; `help` at the actsim prompt lists the `vpi_` commands.
-   * `vpi/cocotb/` has the cocotb side (Makefile, launcher, examples) and the documentation: see [vpi/cocotb/README.md](vpi/cocotb/README.md).
-   * Tests are in `vpi/test/` (`run.sh`); they are not part of `test/run.sh`.
-   * `vpi/plugin/` is the opposite role: actsim as a plug-in of a Verilog simulator (VCS), the actsim version of `vcsprsim`, for simulating ACT and Verilog blocks together. See [vpi/plugin/README.md](vpi/plugin/README.md).
+The VPI functions provided are the ones [cocotb](https://www.cocotb.org) uses, so that a cocotb testbench written for the Verilog version of a design can be run on its ACT version.
+The opposite role, actsim as a plug-in of a Verilog simulator, is there too.
+Everything is in the `vpi/` directory: see [vpi/README.md](vpi/README.md).

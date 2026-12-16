@@ -1,6 +1,6 @@
 #!/bin/sh
 #
-# Tests of actsim's VPI layer (../vpi_actsim.cc).
+# Tests of actsim as a VPI host (../vpi_*.cc).
 #
 #   ./run.sh [<output folder>]            (default: runs/ next to this file)
 #

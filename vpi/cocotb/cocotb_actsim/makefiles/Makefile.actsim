@@ -10,48 +10,11 @@
 #         include $(shell cocotb-config --makefiles)/Makefile.sim
 #     endif
 #
-# Variables (besides the usual COCOTB_TOPLEVEL, COCOTB_TEST_MODULES,
-# COCOTB_TEST_FILTER, COCOTB_RESULTS_FILE, WAVES, SIM_ARGS, PARAM_<NAME>):
-#
-#   ACT_SOURCES       ACT file that defines process $(COCOTB_TOPLEVEL); any
-#                     further files are only dependencies (ACT imports them)
-#   ACT_TOPLEVEL      process to simulate when it is not $(COCOTB_TOPLEVEL):
-#                     the design itself (it may be in a namespace, ns::proc)
-#                     where the Verilog testbench has a wrapper module
-#   ACTSIM_CLOCK      top-level clock: each channel port of the process is
-#                     shown to the testbench as valid/ready pins clocked by
-#                     it (port c: c.valid, c.ready, c.data or the fields of
-#                     its structure; also c_valid, ...); the clock, and the
-#                     reset of ACTSIM_RESET, are created when the design
-#                     has no such signal
-#   ACTSIM_CHAN_PINS  names of those pins, as "VALID READY DATA"
-#                     (default "valid ready data"; "tvalid tready tdata"
-#                     for AXI-Stream)
-#   ACTSIM_CHAN_DEPTH words a port takes from the testbench ahead of the
-#                     design before ready drops (default 2)
-#   ACT_INCLUDE_DIRS  folders added to ACT_PATH
-#   ACT_CONF          extra actsim configuration files
-#   ACTSIM            actsim executable with VPI support (default: actsim)
-#   ACTSIM_PRELUDE    actsim commands run before the test, `;'-separated,
-#                     e.g. "set clk 0; set rst 0"
-#   ACTSIM_RESET      top-level reset signal, as NAME (active high) or
-#                     NAME=0: when the test drives it to that level, the
-#                     ACT design is re-initialized (all of its state, like
-#                     a reset of the RTL); without it the design is only
-#                     initialized once, at time 0
-#   ACTSIM_RANDOM     1: random delays (actsim's `random')
-#   ACTSIM_TIMESCALE  actsim time unit in seconds (default: actsim's 10 ps;
-#                     1e-15 with ACTSIM_RANDOM=1, where one step can take
-#                     65535 units: the design then stays fast next to the
-#                     clock of the testbench)
-#   ACTSIM_SETTLE     actsim commands run last before the test starts
-#                     (default: none), e.g. "cycle" to run the design
-#                     until it is at rest, for a testbench that reads at
-#                     time 0 signals the design sets when it starts
-#   ACTSIM_SEED       seed for the random delays
-#
-# Exported PARAM_<NAME> variables become the template arguments of the top
-# process, matched by name; those the process does not declare are ignored.
+# Besides the usual variables (COCOTB_TOPLEVEL, COCOTB_TEST_MODULES,
+# COCOTB_TEST_FILTER, COCOTB_RESULTS_FILE, WAVES, SIM_ARGS, PARAM_<NAME>),
+# ACT_SOURCES names the ACT file that defines the top process. The other
+# variables (ACT_TOPLEVEL, ACTSIM_CLOCK, ACTSIM_RESET, ...) are described
+# in ../../README.md; the launcher reads them from the environment.
 
 .PHONY: all
 all: sim
@@ -81,9 +44,9 @@ ifeq ($(strip $(ACT_SOURCES)),)
     $(error ACT_SOURCES is empty: set it to the ACT file that defines $(COCOTB_TOPLEVEL))
 endif
 
-# The launcher reads the variables above from the environment (they are
-# the fields of Settings in cocotb_actsim/launch.py); only what is made
-# from other make variables goes on its command line.
+# The settings of the run: the fields of Settings in ../launch.py that
+# have an environment variable. Only what is made from other make
+# variables goes on the launcher's command line.
 export ACT_TOPLEVEL ACT_INCLUDE_DIRS ACT_CONF ACTSIM
 export ACTSIM_CLOCK ACTSIM_CHAN_PINS ACTSIM_CHAN_DEPTH ACTSIM_RESET
 export ACTSIM_PRELUDE ACTSIM_SETTLE ACTSIM_RANDOM ACTSIM_SEED ACTSIM_TIMESCALE

@@ -5,25 +5,14 @@
  *  This is the actsim version of vcsprsim (vpi_prsim.c, Copyright (c)
  *  2011 Rajit Manohar), which did the same for prsim, and it follows
  *  that file: the same functions under the same names (prsim -> actsim),
- *  in much the same order. The Verilog simulator (VCS, or any other
- *  with VPI) owns time. A Verilog testbench loads an ACT design and
- *  ties signals of the two simulations together with system tasks:
+ *  in much the same order. What vcsprsim wrote out once per task is
+ *  written once: the four connection tasks read their arguments with
+ *  pli_get_names, and the two _vec forms loop in register_vec.
  *
- *    $actsim("[options] file.act process" [, handle])
- *        load a design; the string is the actsim command line
- *    $to_actsim("verilog-name", "actsim-name" [, handle])
- *        the Verilog signal drives the actsim variable
- *    $from_actsim("actsim-name", "verilog-name" [, handle])
- *        the actsim variable drives the Verilog signal
- *    $to_actsim_vec("verilog-name", i0, i1, "actsim-name", j0, j1 [, handle])
- *    $from_actsim_vec("actsim-name", j0, j1, "verilog-name", i0, i1 [, handle])
- *        the same for name[i0] .. name[i1], one element at a time
- *    $actsim_cmd("command" [, handle])
- *        run a command of the actsim prompt
- *
- *  A Verilog name that starts with `.' is relative to the scope of the
- *  call; any other is a full hierarchical name. An actsim name is
- *  relative to the top-level process.
+ *  The Verilog simulator (VCS, or any other with VPI) owns time. A
+ *  Verilog testbench loads an ACT design with $actsim and ties signals
+ *  of the two simulations together with $to_actsim and $from_actsim.
+ *  README.md describes the tasks, and what differs from vcsprsim.
  *
  *  How the two simulations stay together (as in vcsprsim):
  *    - a value change on a $to_actsim signal calls actsim_callback,
@@ -34,23 +23,6 @@
  *    - whenever actsim has a pending event in the future, one cbAfterDelay
  *      callback is registered at its time (register_self_callback); it
  *      is moved when an earlier event appears.
- *
- *  What differs from vcsprsim:
- *    - one design per simulation: actsim keeps its design in global
- *      state. The handle is always 0; the argument is accepted so that
- *      calls keep the same shape.
- *    - $actsim takes the actsim command line (file and process), where
- *      $prsim took a production rule file. There is no $packprsim.
- *    - an actsim integer connects to a Verilog vector (prsim only had
- *      nodes). Unknown bits of the vector are read as 0.
- *    - actsim is never run ahead of the Verilog time (vcsprsim ran it one
- *      time unit ahead), so that no change can arrive in its past.
- *    - the time units are converted from the precision of the Verilog
- *      simulation and actsim's sim.device.timescale; there is no scale
- *      to set by hand.
- *    - what vcsprsim wrote out once per task is written once: the four
- *      connection tasks read their arguments with pli_get_names, and the
- *      two _vec forms loop in register_vec.
  *
  **************************************************************************
  */
