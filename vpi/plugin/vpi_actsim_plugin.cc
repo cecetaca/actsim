@@ -4,9 +4,10 @@
  *
  *  This is the actsim version of vcsprsim (vpi_prsim.c, Copyright (c)
  *  2011 Rajit Manohar), which did the same for prsim, and it follows
- *  that file function by function. The Verilog simulator (VCS, or any
- *  other with VPI) owns time. A Verilog testbench loads an ACT design
- *  and ties signals of the two simulations together with system tasks:
+ *  that file: the same functions under the same names (prsim -> actsim),
+ *  in much the same order. The Verilog simulator (VCS, or any other
+ *  with VPI) owns time. A Verilog testbench loads an ACT design and
+ *  ties signals of the two simulations together with system tasks:
  *
  *    $actsim("[options] file.act process" [, handle])
  *        load a design; the string is the actsim command line
@@ -47,6 +48,9 @@
  *    - the time units are converted from the precision of the Verilog
  *      simulation and actsim's sim.device.timescale; there is no scale
  *      to set by hand.
+ *    - what vcsprsim wrote out once per task is written once: the four
+ *      connection tasks read their arguments with pli_get_names, and the
+ *      two _vec forms loop in register_vec.
  *
  **************************************************************************
  */
@@ -74,7 +78,12 @@ static Time_t act_per_vcs = 1;
 static Time_t vcs_per_act = 1;
 static long long time_offset = 0;
 
+/* messages for debugging the plug-in itself: ACTSIM_VPI_DEBUG=<level> */
 static int debug_level = 0;
+#define DEBUG_MSG(level, ...)				\
+  do {								\
+    if (debug_level > (level)) vpi_printf (__VA_ARGS__);	\
+  } while (0)
 
 static int scheduled = 0;
 static Time_t scheduled_time;
@@ -229,6 +238,20 @@ static void node_value (actsim_nodeinfo *ni, std::string &out)
   }
 }
 
+/* the value string of an actsim variable (node_value) as a VPI value;
+   the VPI value points into the string */
+static void vpi_value (actsim_nodeinfo *ni, const std::string &s, p_vpi_value v)
+{
+  if (ni->type == 1) {
+    v->format = vpiBinStrVal;
+    v->value.str = (PLI_BYTE8 *) s.c_str ();
+  }
+  else {
+    v->format = vpiScalarVal;
+    v->value.scalar = (s[0] == '1' ? vpi1 : (s[0] == '0' ? vpi0 : vpiX));
+  }
+}
+
 /* set an actsim variable from the value of a Verilog net */
 static void set_node (actsim_nodeinfo *ni, p_vpi_value val)
 {
@@ -314,18 +337,9 @@ static void flush_changed (Time_t vcstime)
     tm.type = vpiSimTime;
     act_to_vcstime (&tm, &at);
 
-    if (ni->type == 1) {
-      v.format = vpiBinStrVal;
-      v.value.str = (PLI_BYTE8 *) s.c_str ();
-    }
-    else {
-      v.format = vpiScalarVal;
-      v.value.scalar = (s[0] == '1' ? vpi1 : (s[0] == '0' ? vpi0 : vpiX));
-    }
-    if (debug_level > 2) {
-      vpi_printf ("[tovcs] signal %s changed @ time %llu, val = %s\n",
-		  ni->name, at, s.c_str ());
-    }
+    vpi_value (ni, s, &v);
+    DEBUG_MSG (2, "[tovcs] signal %s changed @ time %llu, val = %s\n",
+	   ni->name, at, s.c_str ());
 
     /* aha, schedule an event into the vcs queue */
     vpiHandle retval;
@@ -364,10 +378,8 @@ static void _run_actsim (Time_t vcstime)
   /* variables set from here (the set command) rather than by an event */
   flush_changed (vcstime);
 
-  if (debug_level > 1) {
-    vpi_printf ("=== _run_actsim called @ %llu, run status = %d\n",
-		vcstime, ran_once);
-  }
+  DEBUG_MSG (1, "=== _run_actsim called @ %llu, run status = %d\n",
+	 vcstime, ran_once);
 }
 
 /*
@@ -404,10 +416,8 @@ static PLI_INT32 _run_actsim_callback (p_cb_data p)
 
   vcs_to_acttime (p->time, &curtime);
 
-  if (debug_level > 1) {
-    vpi_printf ("running actsim callback @ %llu (scheduled=%llu)\n",
-		curtime, scheduled_time);
-  }
+  DEBUG_MSG (1, "running actsim callback @ %llu (scheduled=%llu)\n",
+	 curtime, scheduled_time);
 
   _run_actsim (curtime);
   register_self_callback (curtime);
@@ -415,6 +425,11 @@ static PLI_INT32 _run_actsim_callback (p_cb_data p)
   return 0;
 }
 
+/*
+ * Ask the Verilog simulator to call back (_run_actsim_callback) at the
+ * time of actsim's earliest pending event. At most one such callback is
+ * pending: an earlier event replaces it.
+ */
 static void register_self_callback (Time_t vcstime)
 {
   static s_cb_data cb_data;
@@ -422,65 +437,29 @@ static void register_self_callback (Time_t vcstime)
   Time_t mytime = 0;
   int has_time;
 
-  if (debug_level > 1) {
-    vpi_printf ("register_self_callback\n");
-  }
-
   has_time = peek_minkey (&mytime);
 
-  if (debug_level > 1) {
-    vpi_printf ("***\n");
-    vpi_printf ("vcstime = %llu\n", vcstime);
-    vpi_printf ("has_time = %d, mytime = %llu\n", has_time, mytime);
-    vpi_printf ("scheduled = %d, scheduled_time = %llu\n", scheduled,
-		scheduled_time);
-    vpi_printf ("***\n");
-  }
+  DEBUG_MSG (1, "register_self_callback: vcstime = %llu, has_time = %d, "
+	 "mytime = %llu, scheduled = %d, scheduled_time = %llu\n",
+	 vcstime, has_time, mytime, scheduled, scheduled_time);
 
   if (!has_time) {
     if (scheduled) {
       scheduled = 0;
-      if (debug_level > 1) {
-	vpi_printf ("** removing callback at time %llu\n", vcstime);
-      }
       vpi_remove_cb (last_registered_callback);
-    }
-    if (debug_level > 1) {
-      vpi_printf ("no future pending events!\n");
     }
     /* I have nothing to do, go away */
     return;
   }
 
   if (scheduled == 1) {
-    if (mytime < scheduled_time) {
-      /* we have an earlier event! */
-      scheduled = 0;
-      vpi_remove_cb (last_registered_callback);
-    }
-    else {
-      if (debug_level > 1) {
-	vpi_printf ("***\n");
-	vpi_printf ("existing callback at earlier time %llu v/s %llu\n",
-		    scheduled_time, mytime);
-	vpi_printf ("current time is %llu\n", vcstime);
-	vpi_printf ("***\n");
-      }
+    if (mytime >= scheduled_time) {
+      /* the existing callback comes first */
       return;
     }
-  }
-
-  cb_data.reason = cbAfterDelay;
-  cb_data.cb_rtn = _run_actsim_callback;
-  cb_data.obj = NULL;
-
-  cb_data.time = &tm;
-
-  if (debug_level > 1) {
-    vpi_printf ("***\n");
-    vpi_printf ("vcs time is %llu\n", vcstime);
-    vpi_printf ("earliest actsim event time is %llu\n", mytime);
-    vpi_printf ("***\n");
+    /* we have an earlier event! */
+    scheduled = 0;
+    vpi_remove_cb (last_registered_callback);
   }
 
   if (mytime > vcstime) {
@@ -488,23 +467,23 @@ static void register_self_callback (Time_t vcstime)
   }
   else {
     /* an event that _run_actsim should have run */
-    if (debug_level > 1) {
-      vpi_printf ("**vpi-actsim-WARNING** Potential negative time future event!\n");
-    }
+    DEBUG_MSG (1, "**vpi-actsim-WARNING** Potential negative time future event!\n");
     scheduled_time = vcstime + 1;
   }
 
+  cb_data.reason = cbAfterDelay;
+  cb_data.cb_rtn = _run_actsim_callback;
+  cb_data.obj = NULL;
+  cb_data.time = &tm;
   cb_data.time->type = vpiSimTime;
   act_to_vcstime (cb_data.time, &scheduled_time);
   if (cb_data.time->high == 0 && cb_data.time->low == 0) {
     cb_data.time->low = 1;
   }
-
   cb_data.value = NULL;
   cb_data.user_data = NULL;
-  if (debug_level > 1) {
-    vpi_printf ("callback time set to: %llu\n", scheduled_time);
-  }
+
+  DEBUG_MSG (1, "callback time set to: %llu\n", scheduled_time);
   last_registered_callback = vpi_register_cb (&cb_data);
   scheduled = 1;
 }
@@ -520,15 +499,13 @@ static PLI_INT32 actsim_callback (s_cb_data *p)
   /* convert my time to actsim time */
   vcs_to_acttime (p->time, &vcstime);
 
-  if (debug_level > 1) {
-    if (ni->type == 1) {
-      vpi_printf ("actsim_callback @ %llu. %s changed to %s\n",
-		  vcstime, ni->name, p->value->value.str);
-    }
-    else {
-      vpi_printf ("actsim_callback @ %llu. %s changed to %d\n",
-		  vcstime, ni->name, p->value->value.scalar);
-    }
+  if (ni->type == 1) {
+    DEBUG_MSG (1, "actsim_callback @ %llu. %s changed to %s\n",
+	   vcstime, ni->name, p->value->value.str);
+  }
+  else {
+    DEBUG_MSG (1, "actsim_callback @ %llu. %s changed to %d\n",
+	   vcstime, ni->name, p->value->value.scalar);
   }
 
   _set_acttime (vcstime);
@@ -536,10 +513,6 @@ static PLI_INT32 actsim_callback (s_cb_data *p)
 
   vcstime = my_vcs_current_time ();
   _run_actsim (vcstime);
-  if (debug_level > 2) {
-    vpi_printf ("*** DONE. Registering callback, current time = %llu\n",
-		vcstime);
-  }
   register_self_callback (vcstime);
 
   return 0;
@@ -620,6 +593,52 @@ static int pli_get_strarg (vpiHandle h, char **s)
   arg.format = vpiStringVal;
   vpi_get_value (ih, &arg);
   *s = strdup (arg.value.str);
+  return 1;
+}
+
+/*
+  The arguments of the system task being called, as a vpi_iterate
+  handle (NULL if it has none). Sets the scope of the call if "scope" is
+  not NULL.
+*/
+static vpiHandle task_args (vpiHandle *scope)
+{
+  vpiHandle task_call = vpi_handle (vpiSysTfCall, NULL);
+
+  if (scope) {
+    *scope = vpi_handle (vpiScope, task_call);
+  }
+  return vpi_iterate (vpiArgument, task_call);
+}
+
+/*
+  The arguments of $to_actsim and $from_actsim: (name, name [, handle]);
+  and of their _vec forms: (name, start, end, name, start, end
+  [, handle]), when i1 is not NULL. Returns 0, after a message, if they
+  are not what "usage" says.
+*/
+static int pli_get_names (const char *task, const char *usage,
+			  vpiHandle *scope,
+			  char **name1, int *i1, int *i2,
+			  char **name2, int *j1, int *j2)
+{
+  vpiHandle h = task_args (scope);
+
+  if (!*scope) {
+    vpi_printf ("Could not find current scope?\n");
+    return 0;
+  }
+  if (!pli_get_strarg (h, name1)
+      || (i1 && (!pli_get_intarg (h, i1) || !pli_get_intarg (h, i2)))
+      || !pli_get_strarg (h, name2)
+      || (i1 && (!pli_get_intarg (h, j1) || !pli_get_intarg (h, j2)))) {
+    vpi_printf ("Usage: %s(%s)\n", task, usage);
+    return 0;
+  }
+  if (!pli_get_optactsim (h)) {
+    vpi_printf ("%s: invalid handle (no design loaded with $actsim?)\n", task);
+    return 0;
+  }
   return 1;
 }
 
@@ -731,175 +750,8 @@ static void register_to_actsim (char *vcs_name, vpiHandle scope,
   vpi_register_cb (&cb_data);
 
   _run_actsim (vcstime);
-  if (debug_level > 2) {
-    vpi_printf ("*** DONE. Registering callback, current time = %llu\n",
-		vcstime);
-  }
   register_self_callback (vcstime);
 }
-
-PLI_INT32 process_to_actsim (PLI_BYTE8 *args)
-{
-  vpiHandle task_call;
-  vpiHandle call_scope;
-  vpiHandle h;
-  char *arg1, *arg2;
-
-  task_call = vpi_handle (vpiSysTfCall, NULL);
-
-  call_scope = vpi_handle (vpiScope, task_call);
-  if (!call_scope) {
-    vpi_printf ("Could not find current scope?\n");
-    return 0;
-  }
-
-  h = vpi_iterate (vpiArgument, task_call);
-
-  if (!pli_get_strarg (h, &arg1)) {
-    vpi_printf ("Usage: $to_actsim(vcs-name, actsim-name, handle)\n");
-    return 0;
-  }
-
-  if (!pli_get_strarg (h, &arg2)) {
-    vpi_printf ("Usage: $to_actsim(vcs-name, actsim-name, handle)\n");
-    return 0;
-  }
-
-  if (!pli_get_optactsim (h)) {
-    vpi_printf ("$to_actsim: invalid handle (no design loaded with $actsim?)\n");
-    return 0;
-  }
-
-  register_to_actsim (arg1, call_scope, arg2);
-
-  free (arg1);
-  free (arg2);
-  return 1;
-}
-
-/* the steps of two index ranges that must have the same length */
-static int vec_ranges (const char *task, int v1, int v2, int p1, int p2,
-		       int *idx1, int *idx2)
-{
-  int d1, d2;
-
-  if (v1 > v2) {
-    *idx1 = -1;
-    d1 = v1-v2+1;
-  }
-  else {
-    *idx1 = 1;
-    d1 = v2-v1+1;
-  }
-  if (p1 > p2) {
-    *idx2 = -1;
-    d2 = p1-p2+1;
-  }
-  else {
-    *idx2 = 1;
-    d2 = p2-p1+1;
-  }
-  if (d1 != d2) {
-    vpi_printf ("%s: number of elements in VCS and ACTSIM vectors must match\n", task);
-    return 0;
-  }
-  return 1;
-}
-
-static void register_to_actsim_vec (char *vcs_name, vpiHandle scope,
-				    int v1, int v2,
-				    char *actsim_name, int p1, int p2)
-{
-  int idx1, idx2;
-  char *buf1, *buf2;
-
-  if (!vec_ranges ("$to_actsim_vec", v1, v2, p1, p2, &idx1, &idx2)) {
-    return;
-  }
-
-  buf1 = (char *)malloc (strlen (vcs_name) + 32);
-  buf2 = (char *)malloc (strlen (actsim_name) + 32);
-
-  if (!buf1 || !buf2) {
-    vpi_printf ("Could not allocate memory!\n");
-    return;
-  }
-
-  do {
-    sprintf (buf1, "%s[%d]", vcs_name, v1);
-    sprintf (buf2, "%s[%d]", actsim_name, p1);
-    register_to_actsim (buf1, scope, buf2);
-    v1 = v1 + idx1;
-    p1 = p1 + idx2;
-  } while (v1 != v2+idx1);
-
-  free (buf1);
-  free (buf2);
-  return;
-}
-
-PLI_INT32 process_to_actsim_vec (PLI_BYTE8 *args)
-{
-  vpiHandle task_call;
-  vpiHandle call_scope;
-  vpiHandle h;
-  char *arg1, *arg2;
-  int v1, v2;
-  int p1, p2;
-
-#define USAGE								\
-  do {									\
-    vpi_printf ("Usage: $to_actsim_vec(vcs-name, idx-start, idx-end, actsim-name, idx-start, idx-end, handle)\n"); \
-    return 0;								\
-  } while (0)
-
-  task_call = vpi_handle (vpiSysTfCall, NULL);
-
-  call_scope = vpi_handle (vpiScope, task_call);
-  if (!call_scope) {
-    vpi_printf ("Could not find current scope?\n");
-    return 0;
-  }
-
-  h = vpi_iterate (vpiArgument, task_call);
-
-  if (!pli_get_strarg (h, &arg1)) {
-    USAGE;
-  }
-
-  if (!pli_get_intarg (h, &v1)) {
-    USAGE;
-  }
-
-  if (!pli_get_intarg (h, &v2)) {
-    USAGE;
-  }
-
-  if (!pli_get_strarg (h, &arg2)) {
-    USAGE;
-  }
-
-  if (!pli_get_intarg (h, &p1)) {
-    USAGE;
-  }
-
-  if (!pli_get_intarg (h, &p2)) {
-    USAGE;
-  }
-
-  if (!pli_get_optactsim (h)) {
-    vpi_printf ("$to_actsim_vec: invalid handle (no design loaded with $actsim?)\n");
-    return 0;
-  }
-
-  register_to_actsim_vec (arg1, call_scope, v1, v2, arg2, p1, p2);
-
-  free (arg1);
-  free (arg2);
-  return 1;
-#undef USAGE
-}
-
 
 /*
   Register an actsim-driven node with VCS and actsim
@@ -923,14 +775,7 @@ static void register_from_actsim (char *vcs_name, vpiHandle scope,
 
   /* propagate actsim value to vcs */
   node_value (ni, s);
-  if (ni->type == 1) {
-    val.format = vpiBinStrVal;
-    val.value.str = (PLI_BYTE8 *) s.c_str ();
-  }
-  else {
-    val.format = vpiScalarVal;
-    val.value.scalar = (s[0] == '1' ? vpi1 : (s[0] == '0' ? vpi0 : vpiX));
-  }
+  vpi_value (ni, s, &val);
   vpiHandle retval = vpi_put_value (net, &val, NULL, vpiNoDelay);
   if (retval) {
     vpi_free_object (retval);
@@ -943,52 +788,22 @@ static void register_from_actsim (char *vcs_name, vpiHandle scope,
   glob_sim->extWatch (ni->type, ni->off, ni);
 }
 
-PLI_INT32 process_from_actsim (PLI_BYTE8 *args)
+/*
+  The _vec forms: register vcs_name[v1] .. vcs_name[v2] with
+  actsim_name[p1] .. actsim_name[p2], one pair at a time. Either range
+  can go up or down; they must have the same length.
+*/
+static void register_vec (const char *task,
+			  void (*reg) (char *, vpiHandle, char *),
+			  char *vcs_name, vpiHandle scope, int v1, int v2,
+			  char *actsim_name, int p1, int p2)
 {
-  vpiHandle task_call, call_scope;
-  vpiHandle h;
-  char *arg1, *arg2;
-
-  task_call = vpi_handle (vpiSysTfCall, NULL);
-
-  call_scope = vpi_handle (vpiScope, task_call);
-  if (!call_scope) {
-    vpi_printf ("Could not find current scope?\n");
-    return 0;
-  }
-
-  h = vpi_iterate (vpiArgument, task_call);
-
-  if (!pli_get_strarg (h, &arg1)) {
-    vpi_printf ("Usage: $from_actsim(actsim-name,vcs-name,handle)\n");
-    return 0;
-  }
-
-  if (!pli_get_strarg (h, &arg2)) {
-    vpi_printf ("Usage: $from_actsim(actsim-name,vcs-name,handle)\n");
-    return 0;
-  }
-
-  if (!pli_get_optactsim (h)) {
-    vpi_printf ("$from_actsim: invalid handle (no design loaded with $actsim?)\n");
-    return 0;
-  }
-
-  register_from_actsim (arg2, call_scope, arg1);
-
-  free (arg1);
-  free (arg2);
-  return 1;
-}
-
-static void register_from_actsim_vec (char *vcs_name, vpiHandle scope,
-				      int v1, int v2,
-				      char *actsim_name, int p1, int p2)
-{
-  int idx1, idx2;
+  int vstep = (v1 > v2) ? -1 : 1;
+  int pstep = (p1 > p2) ? -1 : 1;
   char *buf1, *buf2;
 
-  if (!vec_ranges ("$from_actsim_vec", v1, v2, p1, p2, &idx1, &idx2)) {
+  if ((v2 - v1) * vstep != (p2 - p1) * pstep) {
+    vpi_printf ("%s: number of elements in VCS and ACTSIM vectors must match\n", task);
     return;
   }
 
@@ -1003,76 +818,87 @@ static void register_from_actsim_vec (char *vcs_name, vpiHandle scope,
   do {
     sprintf (buf1, "%s[%d]", vcs_name, v1);
     sprintf (buf2, "%s[%d]", actsim_name, p1);
-    register_from_actsim (buf1, scope, buf2);
-    v1 = v1 + idx1;
-    p1 = p1 + idx2;
-  } while (v1 != v2+idx1);
+    (*reg) (buf1, scope, buf2);
+    v1 = v1 + vstep;
+    p1 = p1 + pstep;
+  } while (v1 != v2 + vstep);
 
   free (buf1);
   free (buf2);
-  return;
 }
 
-
-PLI_INT32 process_from_actsim_vec (PLI_BYTE8 *args)
+PLI_INT32 process_to_actsim (PLI_BYTE8 *args)
 {
-  vpiHandle task_call, call_scope;
-  vpiHandle h;
-  char *arg1, *arg2;
+  vpiHandle scope;
+  char *vcs_name, *actsim_name;
+
+  if (!pli_get_names ("$to_actsim", "vcs-name, actsim-name, handle", &scope,
+		      &vcs_name, NULL, NULL, &actsim_name, NULL, NULL)) {
+    return 0;
+  }
+  register_to_actsim (vcs_name, scope, actsim_name);
+
+  free (vcs_name);
+  free (actsim_name);
+  return 1;
+}
+
+PLI_INT32 process_to_actsim_vec (PLI_BYTE8 *args)
+{
+  vpiHandle scope;
+  char *vcs_name, *actsim_name;
   int v1, v2;
   int p1, p2;
 
-#define USAGE								\
-  do {									\
-    vpi_printf ("Usage: $from_actsim_vec(actsim-name, idx-start, idx-end, vcs-name, idx-start, idx-end, handle)\n"); \
-    return 0;								\
-  } while (0)
-
-  task_call = vpi_handle (vpiSysTfCall, NULL);
-
-  call_scope = vpi_handle (vpiScope, task_call);
-  if (!call_scope) {
-    vpi_printf ("Could not find current scope?\n");
+  if (!pli_get_names ("$to_actsim_vec",
+		      "vcs-name, idx-start, idx-end, "
+		      "actsim-name, idx-start, idx-end, handle", &scope,
+		      &vcs_name, &v1, &v2, &actsim_name, &p1, &p2)) {
     return 0;
   }
+  register_vec ("$to_actsim_vec", register_to_actsim,
+		vcs_name, scope, v1, v2, actsim_name, p1, p2);
 
-  h = vpi_iterate (vpiArgument, task_call);
-
-  if (!pli_get_strarg (h, &arg1)) {
-    USAGE;
-  }
-
-  if (!pli_get_intarg (h, &p1)) {
-    USAGE;
-  }
-
-  if (!pli_get_intarg (h, &p2)) {
-    USAGE;
-  }
-
-  if (!pli_get_strarg (h, &arg2)) {
-    USAGE;
-  }
-
-  if (!pli_get_intarg (h, &v1)) {
-    USAGE;
-  }
-
-  if (!pli_get_intarg (h, &v2)) {
-    USAGE;
-  }
-
-  if (!pli_get_optactsim (h)) {
-    vpi_printf ("$from_actsim_vec: invalid handle (no design loaded with $actsim?)\n");
-    return 0;
-  }
-
-  register_from_actsim_vec (arg2, call_scope, v1, v2, arg1, p1, p2);
-
-  free (arg1);
-  free (arg2);
+  free (vcs_name);
+  free (actsim_name);
   return 1;
-#undef USAGE
+}
+
+PLI_INT32 process_from_actsim (PLI_BYTE8 *args)
+{
+  vpiHandle scope;
+  char *vcs_name, *actsim_name;
+
+  if (!pli_get_names ("$from_actsim", "actsim-name, vcs-name, handle", &scope,
+		      &actsim_name, NULL, NULL, &vcs_name, NULL, NULL)) {
+    return 0;
+  }
+  register_from_actsim (vcs_name, scope, actsim_name);
+
+  free (vcs_name);
+  free (actsim_name);
+  return 1;
+}
+
+PLI_INT32 process_from_actsim_vec (PLI_BYTE8 *args)
+{
+  vpiHandle scope;
+  char *vcs_name, *actsim_name;
+  int v1, v2;
+  int p1, p2;
+
+  if (!pli_get_names ("$from_actsim_vec",
+		      "actsim-name, idx-start, idx-end, "
+		      "vcs-name, idx-start, idx-end, handle", &scope,
+		      &actsim_name, &p1, &p2, &vcs_name, &v1, &v2)) {
+    return 0;
+  }
+  register_vec ("$from_actsim_vec", register_from_actsim,
+		vcs_name, scope, v1, v2, actsim_name, p1, p2);
+
+  free (vcs_name);
+  free (actsim_name);
+  return 1;
 }
 
 
@@ -1119,7 +945,6 @@ static PLI_INT32 end_of_simulation (p_cb_data p)
 
 PLI_INT32 process_actsim (PLI_BYTE8 *args)
 {
-  vpiHandle task_call;
   vpiHandle h;
   vpiHandle fname;
   s_vpi_value arg, arg2;
@@ -1127,8 +952,7 @@ PLI_INT32 process_actsim (PLI_BYTE8 *args)
   std::vector<char *> argv;
   char *cmdline, *tok, *save;
 
-  task_call = vpi_handle (vpiSysTfCall, NULL);
-  h = vpi_iterate (vpiArgument, task_call);
+  h = task_args (NULL);
   fname = h ? vpi_scan (h) : NULL;
   if (!fname) {
     vpi_printf ("Usage: $actsim(\"[options] file.act process\")\n");
@@ -1210,14 +1034,9 @@ PLI_INT32 process_actsim (PLI_BYTE8 *args)
 
 PLI_INT32 process_actsim_cmd (PLI_BYTE8 *args)
 {
-  vpiHandle task_call;
-  vpiHandle h;
+  vpiHandle h = task_args (NULL);
   char *cmd;
   Time_t vcstime;
-
-  task_call = vpi_handle (vpiSysTfCall, NULL);
-
-  h = vpi_iterate (vpiArgument, task_call);
 
   if (!pli_get_strarg (h, &cmd)) {
     vpi_printf ("Usage: $actsim_cmd(command,handle)\n");
