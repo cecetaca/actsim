@@ -30,6 +30,7 @@
 #include <common/config.h>
 #include "actsim.h"
 #include "chpsim.h"
+#include "vpi/ext_ctl.h"
 #include <lisp.h>
 #include <lispCli.h>
 #include <ctype.h>
@@ -92,16 +93,6 @@ int is_rand_excl()
 {
   return glob_sim->isRandomChoice();
 }
-
-/* vpi/vpi_actsim.cc */
-int actsim_vpi_load (const char *spec);
-int actsim_vpi_run (void);
-void actsim_vpi_set_args (int argc, char **argv);
-int actsim_vpi_owns (SimDES *obj);
-int actsim_vpi_reset_on (const char *name, int level);
-int actsim_vpi_clock (const char *name);
-int actsim_vpi_chan_pins (const char *valid, const char *ready, const char *data);
-int actsim_vpi_chan_depth (int n);
 
 int actsim_interrupted (void)
 {

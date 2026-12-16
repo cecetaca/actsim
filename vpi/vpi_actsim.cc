@@ -65,19 +65,12 @@
 #include <map>
 #include "actsim.h"
 #include "vpi_user.h"
+#include "ext_ctl.h"
 
 /* from sv_vpi_user.h (IEEE 1800) */
 #ifndef vpiPacked
 #define vpiPacked 630
 #endif
-
-extern ActSim *glob_sim;
-int actsim_ext_lookup (const char *s, int *ptype, int *poffset);
-void actsim_ext_set_bool (int offset, int val);
-void actsim_ext_set_int (int offset, BigInt &rd);
-int actsim_interrupted (void);
-int actsim_ext_reset (void);
-int actsim_ext_lookup_chan (const char *s, int *poffset);
 
 #define ACTSIM_VPI_PRODUCT "actsim"
 #define ACTSIM_VPI_VERSION "1.0"

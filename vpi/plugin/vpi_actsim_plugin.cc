@@ -61,18 +61,9 @@
 #include <map>
 #include "actsim.h"
 #include "vpi_user.h"
+#include "ext_ctl.h"
 
 typedef unsigned long long Time_t;
-
-/* main.cc */
-extern ActSim *glob_sim;
-list_t *actsim_setup (int argc, char **argv);
-void actsim_cli_init (void);
-void actsim_cli_run (const char *cmd);
-int actsim_ext_lookup (const char *s, int *ptype, int *poffset);
-int actsim_ext_int_width (const char *s);
-void actsim_ext_set_bool (int offset, int val);
-void actsim_ext_set_int (int offset, BigInt &rd);
 
 /* one design: see above */
 static int used_actsim = 0;
