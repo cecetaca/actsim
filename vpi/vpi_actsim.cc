@@ -180,55 +180,60 @@ static inline VObj *O (vpiHandle h) { return (VObj *) h; }
  *  State
  *------------------------------------------------------------------------
  */
-static VScope *_top = NULL;
-static std::string _top_name;
-static std::map<std::string, VObj *> _objs;	// by path relative to the top
-static std::map<unsigned long, NodeSub *> _subs;
-static std::vector<NodeSub *> _pending;
 
-static std::vector<VCb *> _cb_start, _cb_end, _cb_rw, _cb_ro, _cb_next;
-
-struct deferred_put {
+/* a value waiting to be written to a signal */
+struct sig_put {
   VSig *sig;
   std::string bits;
 };
-static std::vector<deferred_put> _deferred;
 
-/*
- * Reset: when the application drives _reset_sig to _reset_level, the
- * design is re-initialized (vpi_reset_on command).
- */
-static VSig *_reset_sig = NULL;
-static bool _reset_failed = false;	/* the last vpi_reset_on was refused */
-static int _reset_level = 1;
-static bool _reset_req = false;
-static bool _in_reset = false;
-static std::vector<VCb *> _late;	// timers that expired during a reset
+struct VpiState {
+  /* the design as objects */
+  VScope *top = NULL;
+  std::string top_name;
+  std::map<std::string, VObj *> objs;	// by path relative to the top
 
-/*
- * Channel ports as valid/ready pins (vpi_clock command).
- */
-static VSig *_clk_sig = NULL;
-static bool _clock_failed = false;	/* the last vpi_clock was refused */
-static bool _edge_req = false;		/* a rising edge to process */
-static std::vector<VpiChan *> _chans;
-static std::vector<VScope *> _chan_scopes;
-static std::vector<VSig *> _virt_top;	/* created clock/reset nets */
-static std::vector<VSig *> _vpending;	/* changed virtual nets */
-struct nba_put {
-  VSig *sig;
-  std::string bits;
+  /* value changes whose callbacks have not run yet */
+  std::map<unsigned long, NodeSub *> subs;
+  std::vector<NodeSub *> pending;
+  std::vector<VSig *> vpending;		// changed virtual nets
+
+  /* callbacks other than value changes */
+  std::vector<VCb *> cb_start, cb_end, cb_rw, cb_ro, cb_next;
+  std::vector<VCb *> late;		// timers that expired during a reset
+
+  /* puts made with a delay: applied at the end of the time step */
+  std::vector<sig_put> deferred;
+
+  /* the run (vpi_run) */
+  bool loaded = false;			// an application is loaded
+  bool running = false;
+  bool finish = false;			// the application asked to stop
+  bool in_ro = false;			// in the read-only phase
+
+  /* reset (vpi_reset_on): when the application drives reset_sig to
+     reset_level, the design is re-initialized */
+  VSig *reset_sig = NULL;
+  int reset_level = 1;
+  bool reset_failed = false;		// the last vpi_reset_on was refused
+  bool reset_req = false;		// asked for; done between events
+  bool in_reset = false;
+
+  /* channel ports as valid/ready pins (vpi_clock) */
+  VSig *clk_sig = NULL;
+  bool clock_failed = false;		// the last vpi_clock was refused
+  bool edge_req = false;		// a rising edge to process
+  std::vector<VpiChan *> chans;
+  std::vector<VScope *> chan_scopes;
+  std::vector<VSig *> virt_top;		// created clock/reset nets
+  std::vector<sig_put> nba;		// pin updates of the current edge
+  std::string pin_valid = "valid";
+  std::string pin_ready = "ready";
+  std::string pin_data = "data";
+  int chan_depth = 2;
 };
-static std::vector<nba_put> _nba;	/* pin updates of the current edge */
-static std::string _pin_valid = "valid";
-static std::string _pin_ready = "ready";
-static std::string _pin_data = "data";
-static int _chan_depth = 2;
 
-static bool _loaded = false;
-static bool _running = false;
-static bool _finish = false;
-static bool _in_ro = false;
+static VpiState vpi;
 
 static s_vpi_error_info _err;
 static char _errmsg[1024];
@@ -368,8 +373,8 @@ static VSig *_make_sig (const std::string &path, const std::string &name,
 static VObj *_find_in_scope (VScope *sc, const std::string &comp)
 {
   std::string path = sc->path.empty () ? comp : sc->path + "." + comp;
-  std::map<std::string, VObj *>::iterator mi = _objs.find (path);
-  if (mi != _objs.end ()) {
+  std::map<std::string, VObj *>::iterator mi = vpi.objs.find (path);
+  if (mi != vpi.objs.end ()) {
     return mi->second;
   }
 
@@ -425,7 +430,7 @@ static VObj *_find_in_scope (VScope *sc, const std::string &comp)
     }
   }
   if (ret) {
-    _objs[path] = ret;
+    vpi.objs[path] = ret;
   }
   return ret;
 }
@@ -460,25 +465,25 @@ static VObj *_find_rel (VScope *sc, const std::string &rel)
 
 static void _mk_top (void)
 {
-  if (_top) return;
+  if (vpi.top) return;
   Process *p = actsim_top ();
   const char *nm = p->getName ();
   const char *lt = strchr (nm, '<');
   if (lt) {
-    _top_name = std::string (nm, lt - nm);
+    vpi.top_name = std::string (nm, lt - nm);
   }
   else {
-    _top_name = nm;
+    vpi.top_name = nm;
   }
   /* a process in a namespace goes by its own name */
-  size_t ns = _top_name.rfind ("::");
+  size_t ns = vpi.top_name.rfind ("::");
   if (ns != std::string::npos) {
-    _top_name = _top_name.substr (ns + 2);
+    vpi.top_name = vpi.top_name.substr (ns + 2);
   }
-  _top = new VScope ();
-  _top->path = "";
-  _top->name = _top_name;
-  _top->proc = p;
+  vpi.top = new VScope ();
+  vpi.top->path = "";
+  vpi.top->name = vpi.top_name;
+  vpi.top->proc = p;
 }
 
 /*------------------------------------------------------------------------
@@ -524,7 +529,23 @@ static void _virt_set (VSig *s, const std::string &bits)
   s->vval.swap (nv);
   if (!s->cbs.empty () && !s->vqueued) {
     s->vqueued = true;
-    _vpending.push_back (s);
+    vpi.vpending.push_back (s);
+  }
+}
+
+/*
+ * The application changed the 1-bit signal s to v ('0', '1' or 'x'). If
+ * s is the clock or the reset, note the rising edge or the reset: the
+ * run loop acts on them between events (_dispatch_changes).
+ */
+static void _clock_or_reset (VSig *s, char v)
+{
+  if (s == vpi.clk_sig && v == '1') {
+    vpi.edge_req = true;
+  }
+  if (s == vpi.reset_sig && v == (vpi.reset_level ? '1' : '0')
+      && vpi.running && !vpi.in_reset) {
+    vpi.reset_req = true;
   }
 }
 
@@ -537,13 +558,7 @@ static void _sig_apply (VSig *s, const std::string &bits)
     _virt_set (s, bits);
     char nv = s->vval[s->width - 1];
     if (ov != nv) {
-      if (s == _clk_sig && nv == '1') {
-	_edge_req = true;
-      }
-      if (s == _reset_sig && nv == (_reset_level ? '1' : '0')
-	  && _running && !_in_reset) {
-	_reset_req = true;
-      }
+      _clock_or_reset (s, nv);
     }
     return;
   }
@@ -574,13 +589,7 @@ static void _sig_apply (VSig *s, const std::string &bits)
       int v = (c == '0' ? 0 : (c == '1' ? 1 : 2));
       if (glob_sim->getBool (s->offs[i]) != v) {
 	actsim_ext_set_bool (s->offs[i], v);
-	if (s == _reset_sig && v == _reset_level && _running && !_in_reset) {
-	  /* done at the top of the run loop, not from inside an event */
-	  _reset_req = true;
-	}
-	if (s == _clk_sig && v == 1) {
-	  _edge_req = true;
-	}
+	_clock_or_reset (s, c);
       }
     }
   }
@@ -652,7 +661,7 @@ static void _ext_changed (void *cookie)
   NodeSub *n = (NodeSub *) cookie;
   if (!n->queued) {
     n->queued = true;
-    _pending.push_back (n);
+    vpi.pending.push_back (n);
   }
 }
 
@@ -663,13 +672,13 @@ static void _subscribe (VSig *s)
   for (size_t i = 0; i < s->offs.size (); i++) {
     unsigned long key = ((unsigned long) type) | (((unsigned long) s->offs[i]) << 2);
     NodeSub *n;
-    std::map<unsigned long, NodeSub *>::iterator it = _subs.find (key);
-    if (it == _subs.end ()) {
+    std::map<unsigned long, NodeSub *>::iterator it = vpi.subs.find (key);
+    if (it == vpi.subs.end ()) {
       n = new NodeSub ();
       n->type = type;
       n->off = s->offs[i];
       n->queued = false;
-      _subs[key] = n;
+      vpi.subs[key] = n;
     }
     else {
       n = it->second;
@@ -687,8 +696,8 @@ static void _unsubscribe (VSig *s)
   int type = s->is_int ? 1 : 0;
   for (size_t i = 0; i < s->offs.size (); i++) {
     unsigned long key = ((unsigned long) type) | (((unsigned long) s->offs[i]) << 2);
-    std::map<unsigned long, NodeSub *>::iterator it = _subs.find (key);
-    if (it == _subs.end ()) continue;
+    std::map<unsigned long, NodeSub *>::iterator it = vpi.subs.find (key);
+    if (it == vpi.subs.end ()) continue;
     NodeSub *n = it->second;
     for (size_t j = 0; j < n->sigs.size (); j++) {
       if (n->sigs[j] == s) {
@@ -696,7 +705,7 @@ static void _unsubscribe (VSig *s)
 	break;
       }
     }
-    /* the NodeSub stays allocated: it may be sitting in _pending */
+    /* the NodeSub stays allocated: it may be sitting in vpi.pending */
     if (n->sigs.empty ()) {
       glob_sim->extUnwatch (type, s->offs[i]);
     }
@@ -743,20 +752,20 @@ static void _chan_reset (void);
 static void _dispatch_changes (void)
 {
   for (;;) {
-    if (_reset_req) {
+    if (vpi.reset_req) {
       _do_reset ();
     }
-    if (_edge_req) {
+    if (vpi.edge_req) {
       /* the pins are read here: after every write of the batch that
 	 raised the clock, before the callbacks of the clock */
-      _edge_req = false;
+      vpi.edge_req = false;
       _chan_edge ();
     }
-    if (_pending.empty () && _vpending.empty ()) {
-      if (_nba.empty ()) break;
+    if (vpi.pending.empty () && vpi.vpending.empty ()) {
+      if (vpi.nba.empty ()) break;
       /* nothing is left to call: the pins driven from here change now */
-      std::vector<nba_put> puts;
-      puts.swap (_nba);
+      std::vector<sig_put> puts;
+      puts.swap (vpi.nba);
       for (size_t i = 0; i < puts.size (); i++) {
 	_virt_set (puts[i].sig, puts[i].bits);
       }
@@ -764,7 +773,7 @@ static void _dispatch_changes (void)
     }
     std::vector<NodeSub *> nodes;
     std::vector<VSig *> sigs;
-    nodes.swap (_pending);
+    nodes.swap (vpi.pending);
     for (size_t i = 0; i < nodes.size (); i++) {
       NodeSub *n = nodes[i];
       n->queued = false;
@@ -777,7 +786,7 @@ static void _dispatch_changes (void)
     }
     {
       std::vector<VSig *> vs;
-      vs.swap (_vpending);
+      vs.swap (vpi.vpending);
       for (size_t i = 0; i < vs.size (); i++) {
 	vs[i]->vqueued = false;
 	if (!vs[i]->queued) {
@@ -839,9 +848,9 @@ int VpiTimer::Step (Event *ev)
     arm (cb);
     return 1;
   }
-  if (_in_reset) {
+  if (vpi.in_reset) {
     /* the design's initialization is taking simulated time */
-    _late.push_back (cb);
+    vpi.late.push_back (cb);
     return 1;
   }
   _call (cb);
@@ -921,10 +930,10 @@ static inline char _bit0 (VSig *s)
 
 static void _nba_set (VSig *s, const std::string &bits)
 {
-  nba_put p;
+  sig_put p;
   p.sig = s;
   p.bits = bits;
-  _nba.push_back (p);
+  vpi.nba.push_back (p);
 }
 
 void VpiChan::clear ()
@@ -1106,7 +1115,7 @@ void VpiChan::edge (void)
       q.push_back (w);
     }
     post ();
-    _nba_set (ready, (int) q.size () < _chan_depth ? "1" : "0");
+    _nba_set (ready, (int) q.size () < vpi.chan_depth ? "1" : "0");
   }
   else {
     if (v && _bit0 (ready) == '1') {
@@ -1131,26 +1140,26 @@ void VpiChan::edge (void)
 static bool _in_reset_level (void)
 {
   std::string b;
-  if (!_reset_sig) return false;
-  _sig_binstr (_reset_sig, b);
-  return b[b.size () - 1] == (_reset_level ? '1' : '0');
+  if (!vpi.reset_sig) return false;
+  _sig_binstr (vpi.reset_sig, b);
+  return b[b.size () - 1] == (vpi.reset_level ? '1' : '0');
 }
 
 static void _chan_edge (void)
 {
   /* while the reset is held the ports stay idle */
   if (_in_reset_level ()) return;
-  for (size_t i = 0; i < _chans.size (); i++) {
-    _chans[i]->edge ();
+  for (size_t i = 0; i < vpi.chans.size (); i++) {
+    vpi.chans[i]->edge ();
   }
 }
 
 /* the design was re-initialized: its channels are empty again */
 static void _chan_reset (void)
 {
-  _nba.clear ();
-  for (size_t i = 0; i < _chans.size (); i++) {
-    VpiChan *ch = _chans[i];
+  vpi.nba.clear ();
+  for (size_t i = 0; i < vpi.chans.size (); i++) {
+    VpiChan *ch = vpi.chans[i];
     ch->clear ();
     _virt_set (ch->to_dut ? ch->ready : ch->valid, "0");
   }
@@ -1168,7 +1177,7 @@ static VSig *_mk_virt (const std::string &path, const std::string &name,
   s->vval.assign (width, '0');
   s->left = new VConst (width - 1);
   s->right = new VConst (0);
-  _objs[path] = s;
+  vpi.objs[path] = s;
   return s;
 }
 
@@ -1229,7 +1238,7 @@ static bool _chan_add (const std::string &path, InstType *it, bool is_elem)
     _chan_skip (path, "it is a two-way (exchange) channel");
     return false;
   }
-  if (_objs.find (path) != _objs.end ()) {
+  if (vpi.objs.find (path) != vpi.objs.end ()) {
     _chan_skip (path, "the name is taken");
     return false;
   }
@@ -1249,7 +1258,7 @@ static bool _chan_add (const std::string &path, InstType *it, bool is_elem)
   }
   else if (dt) {
     ChanField cf;
-    cf.name = _pin_data;
+    cf.name = vpi.pin_data;
     cf.pos = 0;
     cf.sig = NULL;
     cf.is_bool = false;
@@ -1270,7 +1279,7 @@ static bool _chan_add (const std::string &path, InstType *it, bool is_elem)
     }
   }
   for (size_t i = 0; i < ch->f.size (); i++) {
-    if (ch->f[i].name == _pin_valid || ch->f[i].name == _pin_ready) {
+    if (ch->f[i].name == vpi.pin_valid || ch->f[i].name == vpi.pin_ready) {
       _chan_skip (path, "a field has the name of the valid or ready pin "
 		  "(see vpi_chan_pins)");
       delete ch;
@@ -1289,7 +1298,7 @@ static bool _chan_add (const std::string &path, InstType *it, bool is_elem)
   sc->name = path;
   sc->is_elem = is_elem;
   sc->chan = ch;
-  _objs[path] = sc;
+  vpi.objs[path] = sc;
 
   std::vector<std::string> names;
   for (size_t i = 0; i < ch->f.size (); i++) {
@@ -1299,29 +1308,29 @@ static bool _chan_add (const std::string &path, InstType *it, bool is_elem)
     names.push_back (ch->f[i].name);
     sc->pins.push_back (ch->f[i].sig);
   }
-  ch->valid = _mk_virt (path + "." + _pin_valid, _pin_valid, 1, false);
-  ch->ready = _mk_virt (path + "." + _pin_ready, _pin_ready, 1, false);
-  names.push_back (_pin_valid);
-  names.push_back (_pin_ready);
+  ch->valid = _mk_virt (path + "." + vpi.pin_valid, vpi.pin_valid, 1, false);
+  ch->ready = _mk_virt (path + "." + vpi.pin_ready, vpi.pin_ready, 1, false);
+  names.push_back (vpi.pin_valid);
+  names.push_back (vpi.pin_ready);
   sc->pins.push_back (ch->valid);
   sc->pins.push_back (ch->ready);
   if (!is_elem) {
     /* flat names: c_valid, c_ready, ... */
     for (size_t i = 0; i < names.size (); i++) {
       std::string flat = path + "_" + names[i];
-      if (_objs.find (flat) == _objs.end ()) {
-	_objs[flat] = sc->pins[i];
+      if (vpi.objs.find (flat) == vpi.objs.end ()) {
+	vpi.objs[flat] = sc->pins[i];
       }
     }
   }
-  _chans.push_back (ch);
-  _chan_scopes.push_back (sc);
+  vpi.chans.push_back (ch);
+  vpi.chan_scopes.push_back (sc);
   return true;
 }
 
 static void _chan_setup (void)
 {
-  Process *p = _top->proc;
+  Process *p = vpi.top->proc;
   int n = 0;
   for (int i = 0; i < p->getNumPorts (); i++) {
     InstType *it = p->getPortType (i);
@@ -1339,8 +1348,8 @@ static void _chan_setup (void)
     }
   }
   printf ("actsim-vpi: %d channel port%s of `%s' shown as %s/%s pins, "
-	  "clock `%s'\n", n, n == 1 ? "" : "s", _top_name.c_str (),
-	  _pin_valid.c_str (), _pin_ready.c_str (), _clk_sig->path.c_str ());
+	  "clock `%s'\n", n, n == 1 ? "" : "s", vpi.top_name.c_str (),
+	  vpi.pin_valid.c_str (), vpi.pin_ready.c_str (), vpi.clk_sig->path.c_str ());
   fflush (stdout);
 }
 
@@ -1350,7 +1359,7 @@ static void _chan_setup (void)
  */
 static VSig *_top_bool (const char *name, bool create, const char *cmd)
 {
-  VObj *o = _find_rel (_top, name);
+  VObj *o = _find_rel (vpi.top, name);
   if (o) {
     if (o->kind != H_SIG || ((VSig *) o)->is_int || ((VSig *) o)->width != 1) {
       fprintf (stderr, "%s: `%s' is not a Boolean\n", cmd, name);
@@ -1371,7 +1380,7 @@ static VSig *_top_bool (const char *name, bool create, const char *cmd)
     }
   }
   VSig *s = _mk_virt (name, name, 1, false);
-  _virt_top.push_back (s);
+  vpi.virt_top.push_back (s);
   printf ("actsim-vpi: the design has no Boolean `%s': created as a "
 	  "top-level signal for the VPI application\n", name);
   return s;
@@ -1388,26 +1397,26 @@ static void _do_reset (void)
   static bool warned = false;
   unsigned long t0 = _now ();
 
-  _reset_req = false;
-  _in_reset = true;
+  vpi.reset_req = false;
+  vpi.in_reset = true;
   actsim_ext_reset ();
-  _in_reset = false;
+  vpi.in_reset = false;
   _chan_reset ();
 
-  for (std::map<unsigned long, NodeSub *>::iterator it = _subs.begin ();
-       it != _subs.end (); ++it) {
+  for (std::map<unsigned long, NodeSub *>::iterator it = vpi.subs.begin ();
+       it != vpi.subs.end (); ++it) {
     if (!it->second->sigs.empty ()) {
       _ext_changed (it->second);
     }
   }
   printf ("actsim-vpi: design re-initialized at time %lu (`%s' driven to %d)\n",
-	  t0, _reset_sig ? _reset_sig->path.c_str () : "?", _reset_level);
+	  t0, vpi.reset_sig ? vpi.reset_sig->path.c_str () : "?", vpi.reset_level);
   if (_now () != t0) {
     _warn_once (&warned, "the initialization of the design takes simulated "
 		"time; timers that expired meanwhile fire late");
   }
   fflush (stdout);
-  if (!_late.empty ()) {
+  if (!vpi.late.empty ()) {
     _fire_late ();
   }
 }
@@ -1448,13 +1457,13 @@ static void _fire_list (std::vector<VCb *> &l)
 
 static void _fire_late (void)
 {
-  _fire_list (_late);
+  _fire_list (vpi.late);
 }
 
 static void _apply_deferred (void)
 {
-  std::vector<deferred_put> puts;
-  puts.swap (_deferred);
+  std::vector<sig_put> puts;
+  puts.swap (vpi.deferred);
   for (size_t i = 0; i < puts.size (); i++) {
     _sig_apply (puts[i].sig, puts[i].bits);
   }
@@ -1462,7 +1471,7 @@ static void _apply_deferred (void)
 
 static bool _stop (void)
 {
-  return _finish || actsim_interrupted ();
+  return vpi.finish || actsim_interrupted ();
 }
 
 /* run the rest of the current time step */
@@ -1478,55 +1487,55 @@ static void _settle (void)
     }
     if (_stop ()) return;
 
-    if (!_deferred.empty ()) {
+    if (!vpi.deferred.empty ()) {
       _apply_deferred ();
       _dispatch_changes ();
       again = true;
     }
-    if (!_cb_rw.empty ()) {
-      _fire_list (_cb_rw);
+    if (!vpi.cb_rw.empty ()) {
+      _fire_list (vpi.cb_rw);
       _dispatch_changes ();
       again = true;
     }
     if (!again) break;
   }
-  if (!_cb_ro.empty ()) {
-    _in_ro = true;
-    _fire_list (_cb_ro);
-    _in_ro = false;
+  if (!vpi.cb_ro.empty ()) {
+    vpi.in_ro = true;
+    _fire_list (vpi.cb_ro);
+    vpi.in_ro = false;
   }
 }
 
 static int actsim_vpi_run (void)
 {
-  if (!_loaded) {
+  if (!vpi.loaded) {
     fprintf (stderr, "vpi_run: no VPI application loaded (use -l <lib>)\n");
     return 0;
   }
-  if (_running) {
+  if (vpi.running) {
     fprintf (stderr, "vpi_run: already running\n");
     return 0;
   }
-  if (_finish) {
+  if (vpi.finish) {
     fprintf (stderr, "vpi_run: the VPI application has finished\n");
     return 0;
   }
-  if (_reset_failed) {
+  if (vpi.reset_failed) {
     /* otherwise a script with a mistyped name would run without resets */
     fprintf (stderr, "vpi_run: the last vpi_reset_on command failed; "
 	     "not running\n");
     return 0;
   }
-  if (_clock_failed) {
+  if (vpi.clock_failed) {
     fprintf (stderr, "vpi_run: the last vpi_clock command failed; "
 	     "not running\n");
     return 0;
   }
-  _running = true;
-  _edge_req = false;
+  vpi.running = true;
+  vpi.edge_req = false;
 
   /* callbacks registered before this point saw the initial values */
-  _fire_list (_cb_start);
+  _fire_list (vpi.cb_start);
   _dispatch_changes ();
   _settle ();
 
@@ -1540,7 +1549,7 @@ static int actsim_vpi_run (void)
     /* only the callbacks registered before time moves */
     std::vector<VCb *> next;
     if (t != _now ()) {
-      next.swap (_cb_next);
+      next.swap (vpi.cb_next);
     }
     SimDES::Advance (1);
     if (!next.empty ()) {
@@ -1550,20 +1559,20 @@ static int actsim_vpi_run (void)
     _settle ();
   }
 
-  _running = false;
-  if (actsim_interrupted () && !_finish) {
+  vpi.running = false;
+  if (actsim_interrupted () && !vpi.finish) {
     printf ("actsim-vpi: interrupted at time %lu\n", _now ());
     fflush (stdout);
     return 1;
   }
-  _finish = true;
-  _fire_list (_cb_end);
-  for (size_t i = 0; i < _virt_top.size (); i++) {
-    if (!_virt_top[i]->used) {
+  vpi.finish = true;
+  _fire_list (vpi.cb_end);
+  for (size_t i = 0; i < vpi.virt_top.size (); i++) {
+    if (!vpi.virt_top[i]->used) {
       /* most likely a mistyped name in vpi_clock or vpi_reset_on */
       fprintf (stderr, "actsim-vpi: WARNING: the VPI application never "
 	       "looked up `%s', the signal created for it\n",
-	       _virt_top[i]->path.c_str ());
+	       vpi.virt_top[i]->path.c_str ());
     }
   }
   fflush (stdout);
@@ -1576,55 +1585,55 @@ static int actsim_vpi_run (void)
  */
 static int actsim_vpi_reset_on (const char *name, int level)
 {
-  _reset_failed = true;
-  if (!_loaded) {
+  vpi.reset_failed = true;
+  if (!vpi.loaded) {
     fprintf (stderr, "vpi_reset_on: no VPI application loaded (use -l <lib>)\n");
     return 0;
   }
   _mk_top ();
   /* a design shown through channel pins has no reset of its own */
-  VSig *s = _top_bool (name, _clk_sig != NULL, "vpi_reset_on");
+  VSig *s = _top_bool (name, vpi.clk_sig != NULL, "vpi_reset_on");
   if (!s) return 0;
-  _reset_sig = s;
-  _reset_level = level ? 1 : 0;
-  _reset_failed = false;
+  vpi.reset_sig = s;
+  vpi.reset_level = level ? 1 : 0;
+  vpi.reset_failed = false;
   return 1;
 }
 
 static int actsim_vpi_clock (const char *name)
 {
-  _clock_failed = true;
-  if (!_loaded) {
+  vpi.clock_failed = true;
+  if (!vpi.loaded) {
     fprintf (stderr, "vpi_clock: no VPI application loaded (use -l <lib>)\n");
     return 0;
   }
-  if (_clk_sig) {
+  if (vpi.clk_sig) {
     fprintf (stderr, "vpi_clock: the clock is already `%s'\n",
-	     _clk_sig->path.c_str ());
+	     vpi.clk_sig->path.c_str ());
     return 0;
   }
-  if (_reset_sig) {
+  if (vpi.reset_sig) {
     fprintf (stderr, "vpi_clock: give vpi_clock before vpi_reset_on\n");
     return 0;
   }
   _mk_top ();
   VSig *s = _top_bool (name, true, "vpi_clock");
   if (!s) return 0;
-  _clk_sig = s;
+  vpi.clk_sig = s;
   _chan_setup ();
-  _clock_failed = false;
+  vpi.clock_failed = false;
   return 1;
 }
 
 static int actsim_vpi_chan_pins (const char *valid, const char *ready, const char *data)
 {
-  if (_clk_sig) {
+  if (vpi.clk_sig) {
     fprintf (stderr, "vpi_chan_pins: give it before vpi_clock\n");
     return 0;
   }
-  _pin_valid = valid;
-  _pin_ready = ready;
-  _pin_data = data;
+  vpi.pin_valid = valid;
+  vpi.pin_ready = ready;
+  vpi.pin_data = data;
   return 1;
 }
 
@@ -1634,7 +1643,7 @@ static int actsim_vpi_chan_depth (int n)
     fprintf (stderr, "vpi_chan_depth: the depth must be at least 1\n");
     return 0;
   }
-  _chan_depth = n;
+  vpi.chan_depth = n;
   return 1;
 }
 
@@ -1664,7 +1673,7 @@ int actsim_vpi_load (const char *spec)
     actsim_ext_keep_events (_timer);
   }
   ActSimCore::extChanged = _ext_changed;
-  _loaded = true;
+  vpi.loaded = true;
 
   dl = dlopen (lib.c_str (), RTLD_NOW | RTLD_GLOBAL);
   if (!dl) {
@@ -1817,23 +1826,23 @@ vpiHandle vpi_register_cb (p_cb_data cb_data_p)
 
   switch (cb_data_p->reason) {
   case cbStartOfSimulation:
-    _cb_start.push_back (cb);
+    vpi.cb_start.push_back (cb);
     break;
 
   case cbEndOfSimulation:
-    _cb_end.push_back (cb);
+    vpi.cb_end.push_back (cb);
     break;
 
   case cbReadWriteSynch:
-    _cb_rw.push_back (cb);
+    vpi.cb_rw.push_back (cb);
     break;
 
   case cbReadOnlySynch:
-    _cb_ro.push_back (cb);
+    vpi.cb_ro.push_back (cb);
     break;
 
   case cbNextSimTime:
-    _cb_next.push_back (cb);
+    vpi.cb_next.push_back (cb);
     break;
 
   case cbAfterDelay:
@@ -1989,7 +1998,7 @@ vpiHandle vpi_put_value (vpiHandle object, p_vpi_value value_p,
     return NULL;
   }
   VSig *s = (VSig *) o;
-  if (_in_ro) {
+  if (vpi.in_ro) {
     _set_err ("vpi_put_value: `%s' written in the read-only phase", s->path.c_str ());
     fprintf (stderr, "actsim-vpi: %s\n", _errmsg);
     return NULL;
@@ -2024,11 +2033,11 @@ vpiHandle vpi_put_value (vpiHandle object, p_vpi_value value_p,
     static bool warned = false;
     _warn_once (&warned, "a put with a non-zero delay is applied at the end of the current time step");
   }
-  deferred_put p;
+  sig_put p;
   p.sig = s;
   p.bits = bits;
-  _deferred.push_back (p);
-  if (!_running) {
+  vpi.deferred.push_back (p);
+  if (!vpi.running) {
     /* nobody will reach the end of a time step: apply now */
     _apply_deferred ();
   }
@@ -2053,7 +2062,7 @@ PLI_INT32 vpi_get (PLI_INT32 property, vpiHandle object)
       return ((VScope *) o)->is_elem ? vpiGenScope : vpiModule;
     }
     if (property == vpiTopModule) {
-      return (o == _top) ? 1 : 0;
+      return (o == vpi.top) ? 1 : 0;
     }
     return vpiUndefined;
 
@@ -2146,7 +2155,7 @@ PLI_BYTE8 *vpi_get_str (PLI_INT32 property, vpiHandle object)
     res = *name;
   }
   else if (property == vpiFullName) {
-    res = path->empty () ? _top_name : _top_name + "." + *path;
+    res = path->empty () ? vpi.top_name : vpi.top_name + "." + *path;
   }
   else {
     return NULL;
@@ -2160,16 +2169,16 @@ vpiHandle vpi_handle_by_name (PLI_BYTE8 *name, vpiHandle scope)
 {
   VObj *sc = O (scope);
   std::string n = name ? name : "";
-  if (n.empty () || !_top) return NULL;
+  if (n.empty () || !vpi.top) return NULL;
   if (!sc) {
-    if (n == _top_name) {
-      return H (_top);
+    if (n == vpi.top_name) {
+      return H (vpi.top);
     }
-    if (n.compare (0, _top_name.size () + 1, _top_name + ".") != 0) {
+    if (n.compare (0, vpi.top_name.size () + 1, vpi.top_name + ".") != 0) {
       return NULL;
     }
-    n = n.substr (_top_name.size () + 1);
-    sc = _top;
+    n = n.substr (vpi.top_name.size () + 1);
+    sc = vpi.top;
   }
   if (sc->kind != H_SCOPE) return NULL;
   VObj *r = _find_rel ((VScope *) sc, n);
@@ -2186,7 +2195,7 @@ vpiHandle vpi_handle_by_index (vpiHandle object, PLI_INT32 indx)
   VSig *s = (VSig *) o;
   if (!s->is_array || indx < 0 || indx >= s->width) return NULL;
   /* bit k of a bool vector is its k-th element */
-  return H (_find_rel (_top, s->elems[indx]));
+  return H (_find_rel (vpi.top, s->elems[indx]));
 }
 
 vpiHandle vpi_handle (PLI_INT32 type, vpiHandle refHandle)
@@ -2204,11 +2213,11 @@ vpiHandle vpi_iterate (PLI_INT32 type, vpiHandle refHandle)
 {
   VObj *o = O (refHandle);
   VIter *it;
-  if (!_top) return NULL;
+  if (!vpi.top) return NULL;
   if (!o) {
     if (type != vpiModule) return NULL;
     it = new VIter ();
-    it->items.push_back (H (_top));
+    it->items.push_back (H (vpi.top));
     return H (it);
   }
   if (o->kind != H_SCOPE) return NULL;
@@ -2227,15 +2236,15 @@ vpiHandle vpi_iterate (PLI_INT32 type, vpiHandle refHandle)
   }
   if (!sc->proc) return NULL;
   it = new VIter ();
-  if (sc == _top) {
+  if (sc == vpi.top) {
     if (type == vpiInternalScope) {
-      for (size_t i = 0; i < _chan_scopes.size (); i++) {
-	it->items.push_back (H (_chan_scopes[i]));
+      for (size_t i = 0; i < vpi.chan_scopes.size (); i++) {
+	it->items.push_back (H (vpi.chan_scopes[i]));
       }
     }
     else if (type == vpiNet) {
-      for (size_t i = 0; i < _virt_top.size (); i++) {
-	it->items.push_back (H (_virt_top[i]));
+      for (size_t i = 0; i < vpi.virt_top.size (); i++) {
+	it->items.push_back (H (vpi.virt_top[i]));
       }
     }
   }
@@ -2314,7 +2323,7 @@ PLI_INT32 vpi_release_handle (vpiHandle object)
 PLI_INT32 vpi_control (PLI_INT32 operation, ...)
 {
   if (operation == vpiFinish || operation == vpiStop) {
-    _finish = true;
+    vpi.finish = true;
     return 1;
   }
   return 0;
