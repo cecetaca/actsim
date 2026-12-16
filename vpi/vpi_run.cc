@@ -379,147 +379,10 @@ static void _settle (void)
 
 using namespace actvpi;
 
-static int actsim_vpi_run (void)
-{
-  if (!vpi.loaded) {
-    fprintf (stderr, "vpi_run: no VPI application loaded (use -l <lib>)\n");
-    return 0;
-  }
-  if (vpi.running) {
-    fprintf (stderr, "vpi_run: already running\n");
-    return 0;
-  }
-  if (vpi.finish) {
-    fprintf (stderr, "vpi_run: the VPI application has finished\n");
-    return 0;
-  }
-  if (vpi.reset_failed) {
-    /* otherwise a script with a mistyped name would run without resets */
-    fprintf (stderr, "vpi_run: the last vpi_reset_on command failed; "
-	     "not running\n");
-    return 0;
-  }
-  if (vpi.clock_failed) {
-    fprintf (stderr, "vpi_run: the last vpi_clock command failed; "
-	     "not running\n");
-    return 0;
-  }
-  vpi.running = true;
-  vpi.edge_req = false;
-
-  /* callbacks registered before this point saw the initial values */
-  _fire_list (vpi.cb_start);
-  _dispatch_changes ();
-  _settle ();
-
-  while (!_stop ()) {
-    unsigned long t;
-    if (!_peek (&t)) {
-      printf ("actsim-vpi: no pending events at time %lu; ending the simulation\n",
-	      _now ());
-      break;
-    }
-    /* only the callbacks registered before time moves */
-    std::vector<VCb *> next;
-    if (t != _now ()) {
-      next.swap (vpi.cb_next);
-    }
-    SimDES::Advance (1);
-    if (!next.empty ()) {
-      _fire_list (next);
-    }
-    _dispatch_changes ();
-    _settle ();
-  }
-
-  vpi.running = false;
-  if (actsim_interrupted () && !vpi.finish) {
-    printf ("actsim-vpi: interrupted at time %lu\n", _now ());
-    fflush (stdout);
-    return 1;
-  }
-  vpi.finish = true;
-  _fire_list (vpi.cb_end);
-  for (size_t i = 0; i < vpi.virt_top.size (); i++) {
-    if (!vpi.virt_top[i]->used) {
-      /* most likely a mistyped name in vpi_clock or vpi_reset_on */
-      fprintf (stderr, "actsim-vpi: WARNING: the VPI application never "
-	       "looked up `%s', the signal created for it\n",
-	       vpi.virt_top[i]->path.c_str ());
-    }
-  }
-  fflush (stdout);
-  return 1;
-}
-
 /*------------------------------------------------------------------------
- *  Loading
+ *  Loading an application (-l)
  *------------------------------------------------------------------------
  */
-static int actsim_vpi_reset_on (const char *name, int level)
-{
-  vpi.reset_failed = true;
-  if (!vpi.loaded) {
-    fprintf (stderr, "vpi_reset_on: no VPI application loaded (use -l <lib>)\n");
-    return 0;
-  }
-  _mk_top ();
-  /* a design shown through channel pins has no reset of its own */
-  VSig *s = _top_bool (name, vpi.clk_sig != NULL, "vpi_reset_on");
-  if (!s) return 0;
-  vpi.reset_sig = s;
-  vpi.reset_level = level ? 1 : 0;
-  vpi.reset_failed = false;
-  return 1;
-}
-
-static int actsim_vpi_clock (const char *name)
-{
-  vpi.clock_failed = true;
-  if (!vpi.loaded) {
-    fprintf (stderr, "vpi_clock: no VPI application loaded (use -l <lib>)\n");
-    return 0;
-  }
-  if (vpi.clk_sig) {
-    fprintf (stderr, "vpi_clock: the clock is already `%s'\n",
-	     vpi.clk_sig->path.c_str ());
-    return 0;
-  }
-  if (vpi.reset_sig) {
-    fprintf (stderr, "vpi_clock: give vpi_clock before vpi_reset_on\n");
-    return 0;
-  }
-  _mk_top ();
-  VSig *s = _top_bool (name, true, "vpi_clock");
-  if (!s) return 0;
-  vpi.clk_sig = s;
-  _chan_setup ();
-  vpi.clock_failed = false;
-  return 1;
-}
-
-static int actsim_vpi_chan_pins (const char *valid, const char *ready, const char *data)
-{
-  if (vpi.clk_sig) {
-    fprintf (stderr, "vpi_chan_pins: give it before vpi_clock\n");
-    return 0;
-  }
-  vpi.pin_valid = valid;
-  vpi.pin_ready = ready;
-  vpi.pin_data = data;
-  return 1;
-}
-
-static int actsim_vpi_chan_depth (int n)
-{
-  if (n < 1) {
-    fprintf (stderr, "vpi_chan_depth: the depth must be at least 1\n");
-    return 0;
-  }
-  vpi.chan_depth = n;
-  return 1;
-}
-
 int actsim_vpi_load (const char *spec)
 {
   std::string lib = spec;
@@ -583,9 +446,74 @@ static int process_vpi_run (int argc, char **argv)
     fprintf (stderr, "Usage: %s\n", argv[0]);
     return LISP_RET_ERROR;
   }
-  if (!actsim_vpi_run ()) {
+  if (!vpi.loaded) {
+    fprintf (stderr, "vpi_run: no VPI application loaded (use -l <lib>)\n");
     return LISP_RET_ERROR;
   }
+  if (vpi.running) {
+    fprintf (stderr, "vpi_run: already running\n");
+    return LISP_RET_ERROR;
+  }
+  if (vpi.finish) {
+    fprintf (stderr, "vpi_run: the VPI application has finished\n");
+    return LISP_RET_ERROR;
+  }
+  if (vpi.reset_failed) {
+    /* otherwise a script with a mistyped name would run without resets */
+    fprintf (stderr, "vpi_run: the last vpi_reset_on command failed; "
+	     "not running\n");
+    return LISP_RET_ERROR;
+  }
+  if (vpi.clock_failed) {
+    fprintf (stderr, "vpi_run: the last vpi_clock command failed; "
+	     "not running\n");
+    return LISP_RET_ERROR;
+  }
+  vpi.running = true;
+  vpi.edge_req = false;
+
+  /* callbacks registered before this point saw the initial values */
+  _fire_list (vpi.cb_start);
+  _dispatch_changes ();
+  _settle ();
+
+  while (!_stop ()) {
+    unsigned long t;
+    if (!_peek (&t)) {
+      printf ("actsim-vpi: no pending events at time %lu; ending the simulation\n",
+	      _now ());
+      break;
+    }
+    /* only the callbacks registered before time moves */
+    std::vector<VCb *> next;
+    if (t != _now ()) {
+      next.swap (vpi.cb_next);
+    }
+    SimDES::Advance (1);
+    if (!next.empty ()) {
+      _fire_list (next);
+    }
+    _dispatch_changes ();
+    _settle ();
+  }
+
+  vpi.running = false;
+  if (actsim_interrupted () && !vpi.finish) {
+    printf ("actsim-vpi: interrupted at time %lu\n", _now ());
+    fflush (stdout);
+    return LISP_RET_TRUE;
+  }
+  vpi.finish = true;
+  _fire_list (vpi.cb_end);
+  for (size_t i = 0; i < vpi.virt_top.size (); i++) {
+    if (!vpi.virt_top[i]->used) {
+      /* most likely a mistyped name in vpi_clock or vpi_reset_on */
+      fprintf (stderr, "actsim-vpi: WARNING: the VPI application never "
+	       "looked up `%s', the signal created for it\n",
+	       vpi.virt_top[i]->path.c_str ());
+    }
+  }
+  fflush (stdout);
   return LISP_RET_TRUE;
 }
 
@@ -605,9 +533,20 @@ static int process_vpi_reset_on (int argc, char **argv)
       return LISP_RET_ERROR;
     }
   }
-  if (!actsim_vpi_reset_on (argv[1], level)) {
+  vpi.reset_failed = true;
+  if (!vpi.loaded) {
+    fprintf (stderr, "vpi_reset_on: no VPI application loaded (use -l <lib>)\n");
     return LISP_RET_ERROR;
   }
+  _mk_top ();
+  /* a design shown through channel pins has no reset of its own */
+  VSig *s = _top_bool (argv[1], vpi.clk_sig != NULL, "vpi_reset_on");
+  if (!s) {
+    return LISP_RET_ERROR;
+  }
+  vpi.reset_sig = s;
+  vpi.reset_level = level;
+  vpi.reset_failed = false;
   return LISP_RET_TRUE;
 }
 
@@ -617,9 +556,28 @@ static int process_vpi_clock (int argc, char **argv)
     fprintf (stderr, "Usage: %s <name>\n", argv[0]);
     return LISP_RET_ERROR;
   }
-  if (!actsim_vpi_clock (argv[1])) {
+  vpi.clock_failed = true;
+  if (!vpi.loaded) {
+    fprintf (stderr, "vpi_clock: no VPI application loaded (use -l <lib>)\n");
     return LISP_RET_ERROR;
   }
+  if (vpi.clk_sig) {
+    fprintf (stderr, "vpi_clock: the clock is already `%s'\n",
+	     vpi.clk_sig->path.c_str ());
+    return LISP_RET_ERROR;
+  }
+  if (vpi.reset_sig) {
+    fprintf (stderr, "vpi_clock: give vpi_clock before vpi_reset_on\n");
+    return LISP_RET_ERROR;
+  }
+  _mk_top ();
+  VSig *s = _top_bool (argv[1], true, "vpi_clock");
+  if (!s) {
+    return LISP_RET_ERROR;
+  }
+  vpi.clk_sig = s;
+  _chan_setup ();
+  vpi.clock_failed = false;
   return LISP_RET_TRUE;
 }
 
@@ -629,9 +587,13 @@ static int process_vpi_chan_pins (int argc, char **argv)
     fprintf (stderr, "Usage: %s <valid> <ready> <data>\n", argv[0]);
     return LISP_RET_ERROR;
   }
-  if (!actsim_vpi_chan_pins (argv[1], argv[2], argv[3])) {
+  if (vpi.clk_sig) {
+    fprintf (stderr, "vpi_chan_pins: give it before vpi_clock\n");
     return LISP_RET_ERROR;
   }
+  vpi.pin_valid = argv[1];
+  vpi.pin_ready = argv[2];
+  vpi.pin_data = argv[3];
   return LISP_RET_TRUE;
 }
 
@@ -641,9 +603,11 @@ static int process_vpi_chan_depth (int argc, char **argv)
     fprintf (stderr, "Usage: %s <n>\n", argv[0]);
     return LISP_RET_ERROR;
   }
-  if (!actsim_vpi_chan_depth (atoi (argv[1]))) {
+  if (atoi (argv[1]) < 1) {
+    fprintf (stderr, "vpi_chan_depth: the depth must be at least 1\n");
     return LISP_RET_ERROR;
   }
+  vpi.chan_depth = atoi (argv[1]);
   return LISP_RET_TRUE;
 }
 
