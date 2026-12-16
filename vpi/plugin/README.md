@@ -82,7 +82,8 @@ is installed.
 instead (`-loadvpi`, `-load`, `vvp -m`). It needs the ACT libraries
 `libasim`, `libactscm`, `libactscmcli` and `libtracelib` built as
 position-independent code, which a standard ACT installation does not
-have; it has not been tried.
+have: with one, every file compiles and the link stops there. The library
+itself has not been tried.
 
 ## Tests
 
