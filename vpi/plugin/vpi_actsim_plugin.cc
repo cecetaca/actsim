@@ -200,20 +200,14 @@ static Time_t act_time (void)
 }
 
 /* time of the earliest pending event of actsim */
-static Time_t peek_tm;
-static bool peek_fn (Event *ev, unsigned long tm)
-{
-  /* the first entry visited is the root of the heap: the earliest event */
-  peek_tm = tm;
-  return true;
-}
-
 static int peek_minkey (Time_t *t)
 {
-  if (!SimDES::matchPendingEvent (peek_fn)) {
+  unsigned long tm;
+
+  if (!actsim_ext_next_time (&tm)) {
     return 0;
   }
-  *t = peek_tm;
+  *t = tm;
   return 1;
 }
 
@@ -226,49 +220,23 @@ static int peek_minkey (Time_t *t)
 /* current value of an actsim variable as a binary string, MSB first */
 static void node_value (actsim_nodeinfo *ni, std::string &out)
 {
-  out.resize (ni->width);
   if (ni->type == 1) {
-    BigInt *v = glob_sim->getInt (ni->off);
-    int len = v->getLen ();
-    int vw = v->getWidth ();
-    for (int i = 0; i < ni->width; i++) {
-      unsigned long w = (i / 64 < len && i < vw) ? v->getVal (i / 64) : 0;
-      out[ni->width - 1 - i] = ((w >> (i % 64)) & 1) ? '1' : '0';
-    }
+    actsim_ext_int_to_bits (*glob_sim->getInt (ni->off), ni->width, out);
   }
   else {
     int b = glob_sim->getBool (ni->off);
-    out[0] = (b == 0 ? '0' : (b == 1 ? '1' : 'x'));
+    out = (b == 0 ? "0" : (b == 1 ? "1" : "x"));
   }
-}
-
-/* set an actsim integer from a binary string (x and z bits are 0) */
-static void set_node_int (actsim_nodeinfo *ni, const char *bits)
-{
-  BigInt nv;
-  int n = strlen (bits);
-
-  nv.setWidth (ni->width);
-  int len = nv.getLen ();
-  for (int u = 0; u < len; u++) {
-    unsigned long w = 0;
-    for (int i = 0; i < 64; i++) {
-      int bit = u * 64 + i;
-      if (bit >= ni->width) break;
-      if (bit < n && bits[n - 1 - bit] == '1') {
-	w |= (1UL << i);
-      }
-    }
-    nv.setVal (u, w);
-  }
-  actsim_ext_set_int (ni->off, nv);
 }
 
 /* set an actsim variable from the value of a Verilog net */
 static void set_node (actsim_nodeinfo *ni, p_vpi_value val)
 {
   if (ni->type == 1) {
-    set_node_int (ni, val->value.str);
+    /* x and z bits are 0 */
+    BigInt nv;
+    actsim_ext_bits_to_int (val->value.str, ni->width, nv);
+    actsim_ext_set_int (ni->off, nv);
     return;
   }
   switch (val->value.scalar) {

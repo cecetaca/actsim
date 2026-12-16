@@ -139,21 +139,8 @@ void VpiChan::encode (const chan_word &w, expr_multires &m)
     return;
   }
   for (size_t i = 0; i < f.size (); i++) {
-    const std::string &bits = w[i];
-    int n = (int) bits.size ();
     BigInt b;
-    b.setWidth (f[i].width);
-    for (int u = 0; u < b.getLen (); u++) {
-      unsigned long x = 0;
-      for (int k = 0; k < 64; k++) {
-	int bit = u * 64 + k;
-	if (bit >= n) break;
-	if (bits[n - 1 - bit] == '1') {
-	  x |= (1UL << k);
-	}
-      }
-      b.setVal (u, x);
-    }
+    actsim_ext_bits_to_int (w[i], f[i].width, b);
     if (dtype) {
       if (f[i].pos < m.nvals) {
 	m.v[f[i].pos] = b;
@@ -169,17 +156,11 @@ void VpiChan::decode (expr_multires &m, chan_word &w)
 {
   w.resize (f.size ());
   for (size_t i = 0; i < f.size (); i++) {
-    w[i].assign (f[i].width, '0');
-    if (f[i].pos >= m.nvals) continue;
-    BigInt &b = m.v[f[i].pos];
-    int len = b.getLen ();
-    int vw = b.getWidth ();
-    for (int k = 0; k < f[i].width; k++) {
-      unsigned long x = (k / 64 < len && k < vw) ? b.getVal (k / 64) : 0;
-      if ((x >> (k % 64)) & 1) {
-	w[i][f[i].width - 1 - k] = '1';
-      }
+    if (f[i].pos >= m.nvals) {
+      w[i].assign (f[i].width, '0');
+      continue;
     }
+    actsim_ext_int_to_bits (m.v[f[i].pos], f[i].width, w[i]);
   }
 }
 

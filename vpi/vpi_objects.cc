@@ -298,17 +298,11 @@ void _sig_binstr (VSig *s, std::string &out)
     out = s->vval;
     return;
   }
-  out.resize (s->width);
   if (s->is_int) {
-    BigInt *v = glob_sim->getInt (s->offs[0]);
-    int len = v->getLen ();
-    int vw = v->getWidth ();
-    for (int i = 0; i < s->width; i++) {
-      unsigned long w = (i / 64 < len && i < vw) ? v->getVal (i / 64) : 0;
-      out[s->width - 1 - i] = ((w >> (i % 64)) & 1) ? '1' : '0';
-    }
+    actsim_ext_int_to_bits (*glob_sim->getInt (s->offs[0]), s->width, out);
   }
   else {
+    out.resize (s->width);
     for (int i = 0; i < s->width; i++) {
       int b = glob_sim->getBool (s->offs[i]);
       out[s->width - 1 - i] = (b == 0 ? '0' : (b == 1 ? '1' : 'x'));
@@ -366,23 +360,12 @@ void _sig_apply (VSig *s, const std::string &bits)
   }
   if (s->is_int) {
     BigInt nv;
-    nv.setWidth (s->width);
-    int len = nv.getLen ();
-    for (int u = 0; u < len; u++) {
-      unsigned long w = 0;
-      for (int i = 0; i < 64; i++) {
-	int bit = u * 64 + i;
-	if (bit >= s->width) break;
-	char c = (bit < n) ? bits[n - 1 - bit] : '0';
-	if (c == '1') {
-	  w |= (1UL << i);
-	}
-	else if (c != '0') {
-	  _warn_once (&_warned_x, "X/Z written to an integer is taken as 0");
-	}
-      }
-      nv.setVal (u, w);
+    /* of the bits that are used: the last "width" characters */
+    if (bits.find_first_not_of ("01", n > s->width ? n - s->width : 0)
+	!= std::string::npos) {
+      _warn_once (&_warned_x, "X/Z written to an integer is taken as 0");
     }
+    actsim_ext_bits_to_int (bits, s->width, nv);
     actsim_ext_set_int (s->offs[0], nv);
   }
   else {

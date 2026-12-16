@@ -294,23 +294,6 @@ static void _do_reset (void)
  *  The run loop
  *------------------------------------------------------------------------
  */
-static unsigned long _peek_tm;
-static bool _peek_fn (Event *ev, unsigned long tm)
-{
-  /* the first entry visited is the root of the heap: the earliest event */
-  _peek_tm = tm;
-  return true;
-}
-
-static bool _peek (unsigned long *t)
-{
-  if (!SimDES::matchPendingEvent (_peek_fn)) {
-    return false;
-  }
-  *t = _peek_tm;
-  return true;
-}
-
 /* call and discard a list of one-shot callbacks */
 static void _fire_list (std::vector<VCb *> &l)
 {
@@ -350,7 +333,7 @@ static void _settle (void)
     unsigned long t;
     bool again = false;
 
-    while (!_stop () && _peek (&t) && t == _now ()) {
+    while (!_stop () && actsim_ext_next_time (&t) && t == _now ()) {
       SimDES::Advance (1);
       _dispatch_changes ();
     }
@@ -479,7 +462,7 @@ static int process_vpi_run (int argc, char **argv)
 
   while (!_stop ()) {
     unsigned long t;
-    if (!_peek (&t)) {
+    if (!actsim_ext_next_time (&t)) {
       printf ("actsim-vpi: no pending events at time %lu; ending the simulation\n",
 	      _now ());
       break;

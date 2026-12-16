@@ -16,6 +16,7 @@
 #ifndef __ACTSIM_EXT_CTL_H__
 #define __ACTSIM_EXT_CTL_H__
 
+#include <string>
 #include <common/list.h>
 
 class ActSim;
@@ -89,6 +90,17 @@ int actsim_ext_int_width (const char *s);
  */
 void actsim_ext_set_bool (int offset, int val);
 void actsim_ext_set_int (int offset, BigInt &rd);
+
+/*
+ * An integer as a string of '0' and '1', most significant bit first,
+ * "width" characters long; and the integer of "width" bits that a
+ * string stands for (any other character, such as x or z, is a 0).
+ */
+void actsim_ext_int_to_bits (BigInt &v, int width, std::string &bits);
+void actsim_ext_bits_to_int (const std::string &bits, int width, BigInt &v);
+
+/* 1 if an event is pending; sets the time of the earliest one */
+int actsim_ext_next_time (unsigned long *t);
 
 /*
  * Bring the design back to its initial state: every variable, channel

@@ -127,6 +127,59 @@ void actsim_ext_set_int (int offset, BigInt &rd)
   actsim_wake_fanout (1, offset);
 }
 
+void actsim_ext_int_to_bits (BigInt &v, int width, std::string &bits)
+{
+  int len = v.getLen ();
+  int vw = v.getWidth ();
+
+  bits.resize (width);
+  for (int i = 0; i < width; i++) {
+    unsigned long w = (i / 64 < len && i < vw) ? v.getVal (i / 64) : 0;
+    bits[width - 1 - i] = ((w >> (i % 64)) & 1) ? '1' : '0';
+  }
+}
+
+void actsim_ext_bits_to_int (const std::string &bits, int width, BigInt &v)
+{
+  int n = (int) bits.size ();
+
+  v.setWidth (width);
+  for (int u = 0; u < v.getLen (); u++) {
+    unsigned long w = 0;
+    for (int i = 0; i < 64; i++) {
+      int bit = u * 64 + i;
+      if (bit >= width) break;
+      if (bit < n && bits[n - 1 - bit] == '1') {
+	w |= (1UL << i);
+      }
+    }
+    v.setVal (u, w);
+  }
+}
+
+
+/*------------------------------------------------------------------------
+ *  The event queue
+ *------------------------------------------------------------------------
+ */
+static unsigned long _next_tm;
+
+static bool _next_fn (Event *ev, unsigned long tm)
+{
+  /* the first entry visited is the root of the heap: the earliest event */
+  _next_tm = tm;
+  return true;
+}
+
+int actsim_ext_next_time (unsigned long *t)
+{
+  if (!SimDES::matchPendingEvent (_next_fn)) {
+    return 0;
+  }
+  *t = _next_tm;
+  return 1;
+}
+
 
 /*------------------------------------------------------------------------
  *  Reset
