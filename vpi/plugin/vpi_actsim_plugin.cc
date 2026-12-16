@@ -133,12 +133,6 @@ static struct funcs f[] = {
 static void register_self_callback (Time_t vcstime);
 
 
-/*------------------------------------------------------------------------
- *  Hooks that main.cc expects from the VPI provider (vpi_actsim.cc),
- *  which is not part of this library
- *------------------------------------------------------------------------
- */
-
 /* an object with no behaviour: its events only make actsim's time move */
 class ActsimMarker : public ActSimDES {
 public:
@@ -148,13 +142,6 @@ public:
 };
 
 static ActsimMarker *marker = NULL;
-
-void actsim_vpi_set_args (int argc, char **argv) { }
-
-int actsim_vpi_owns (SimDES *obj)
-{
-  return (marker && obj == marker) ? 1 : 0;
-}
 
 
 /*------------------------------------------------------------------------
@@ -1220,10 +1207,11 @@ PLI_INT32 process_actsim (PLI_BYTE8 *args)
 
   optind = 1;
   actsim_setup ((int) argv.size () - 1, &argv[0]);
-  actsim_cli_init ();
+  actsim_cli_init (0);
   used_actsim = 1;
 
   marker = new ActsimMarker ();
+  actsim_ext_keep_events (marker);
   ActSimCore::extChanged = node_changed;
 
   if (!set_time_units ()) {

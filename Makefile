@@ -25,16 +25,20 @@ TARGETS=$(EXE)
 TARGETINCS=actsim_ext.h
 TARGETINCSUBDIR=act
 
-OBJS=actsim.o core.o main.o \
+# the simulator; vpi/plugin puts the same objects in a library for
+# Verilog simulators
+SIMOBJS=actsim.o core.o main.o \
 	constraints.o \
 	chpsim.o chpgraph.o prssim.o state.o channel.o xycesim.o \
-	vpi_actsim.o
+	ext_ctl.o
 
+# the program: main() and the VPI provider
+OBJS=$(SIMOBJS) actsim_main.o vpi_actsim.o
 
-# the VPI provider is in vpi/
-VPISRC=vpi/vpi_actsim.cc
+# sources that are in vpi/
+VPISRC=vpi/ext_ctl.cc vpi/vpi_actsim.cc
 
-SRCS=$(filter-out vpi_actsim.cc,$(OBJS:.o=.cc)) $(VPISRC)
+SRCS=$(filter-out $(notdir $(VPISRC)),$(OBJS:.o=.cc)) $(VPISRC)
 
 include config.mk
 
@@ -47,7 +51,7 @@ include $(ACT_HOME)/scripts/Makefile.std
 $(EXE): $(OBJS) $(ACTPASSDEPEND) $(ACT_HOME)/lib/libtracelib.a
 	$(CXX) $(SH_EXE_OPTIONS) -rdynamic $(CFLAGS) $(OBJS) -o $(EXE) -lactannotate $(LIBACTPASS) $(LIBASIM) $(LIBACTSCMCLI) -ltracelib -lm -ldl -ledit $(LIBXYCE) -lz
 
-vpi_actsim.o: $(VPISRC)
-	$(CXX) -c $(CFLAGS) $(DFLAGS) -I. -std=$(CPPSTD) $(VPISRC) -o $@
+%.o: vpi/%.cc
+	$(CXX) -c $(CFLAGS) $(DFLAGS) -I. -std=$(CPPSTD) $< -o $@
 
 -include Makefile.deps

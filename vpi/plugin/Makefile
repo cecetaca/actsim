@@ -9,8 +9,9 @@
 #                              a library; needs ACT libraries built as
 #                              position-independent code
 #
-#  Run ./configure in the top-level directory first. This directory is
-#  not built by the top-level Makefile, and nothing here is installed.
+#  Build actsim in the top-level directory first: the library holds the
+#  objects of that build. This directory is not built by the top-level
+#  Makefile, and nothing here is installed.
 #
 #-------------------------------------------------------------------------
 TARGET=libactsimvpi.a
@@ -19,15 +20,17 @@ TOP=../..
 
 EXTRA=$(TARGET)
 
-# the simulator itself, without the VPI provider (vpi/vpi_actsim.cc):
-# here the Verilog simulator provides VPI
-SIMSRC=actsim core main constraints chpsim chpgraph prssim state channel xycesim
+# the simulator: SIMOBJS of the top-level Makefile, that is, everything
+# but main() and the VPI provider (here the Verilog simulator provides
+# VPI)
+SIM=actsim core main constraints chpsim chpgraph prssim state channel xycesim \
+	ext_ctl
 
-OBJS=$(SIMSRC:%=%.os) vpi_actsim_plugin.os
+OBJS=vpi_actsim_plugin.o
 
-SRCS=vpi_actsim_plugin.cc vpi_actsim_startup.cc $(SIMSRC:%=$(TOP)/%.cc)
+SRCS=vpi_actsim_plugin.cc vpi_actsim_startup.cc
 
-DEPEND_FLAGS=-I. -I.. -I$(TOP) -DACTSIM_PLUGIN
+DEPEND_FLAGS=-I.. -I$(TOP)
 
 CLEAN=$(TARGET) $(SHLIB)
 
@@ -39,29 +42,43 @@ endif
 
 include $(ACT_HOME)/scripts/Makefile.std
 
-DFLAGS+=-DACTSIM_PLUGIN -I.. -I$(TOP)
-
-%.os: $(TOP)/%.cc
-	$(CXX) -c $(CFLAGS) $(DFLAGS) $(shell echo $(SH_BUILD_OPTIONS)) -std=$(CPPSTD) $< -o $@
+DFLAGS+=-I.. -I$(TOP)
 
 # what the Verilog simulator has to link after the library
 LIBS=-L$(INSTALLLIB) -lactannotate $(LIBACTPASS) $(LIBASIM) $(LIBACTSCMCLI) -ltracelib -lstdc++ -lm -ldl -ledit $(LIBXYCE) -lz
 
-$(TARGET): $(OBJS)
-	ar ruv $(TARGET) $(OBJS)
+# the objects of the top-level build, where its Makefile leaves them
+SIMOBJS=$(SIM:%=$(TOP)/$(EXT)/%.o)
+
+$(TARGET): $(OBJS) $(SIMOBJS)
+	rm -f $(TARGET)
+	ar ruv $(TARGET) $(OBJS) $(SIMOBJS)
 	$(RANLIB) $(TARGET)
 
-.PHONY: shared libs
+$(SIMOBJS):
+	@echo "$@ not found: build actsim in $(TOP) first"; exit 1
 
-shared: $(SHLIB)
+.PHONY: shared libs
 
 libs:
 	@echo $(LIBS)
 
+# The shared library needs position-independent objects, so it compiles
+# the simulator again.
+SHOBJS=$(SIM:%=%.os) vpi_actsim_plugin.os vpi_actsim_startup.os
+
+shared: $(SHLIB)
+
+%.os: $(TOP)/%.cc
+	$(CXX) -c $(CFLAGS) $(DFLAGS) $(shell echo $(SH_BUILD_OPTIONS)) -std=$(CPPSTD) $< -o $@
+
+%.os: ../%.cc
+	$(CXX) -c $(CFLAGS) $(DFLAGS) $(shell echo $(SH_BUILD_OPTIONS)) -std=$(CPPSTD) $< -o $@
+
 # -Bsymbolic: the library uses its own functions, whatever the Verilog
 # simulator that loads it happens to export under the same names
-$(SHLIB): $(OBJS) vpi_actsim_startup.os
-	$(CXX) $(shell echo $(SH_LINK_OPTIONS)) -Wl,-Bsymbolic -o $(SHLIB) $(OBJS) vpi_actsim_startup.os \
+$(SHLIB): $(SHOBJS)
+	$(CXX) $(shell echo $(SH_LINK_OPTIONS)) -Wl,-Bsymbolic -o $(SHLIB) $(SHOBJS) \
 		-L$(INSTALLLIB) -lactannotate_sh -lactpass_sh -lact_sh \
 		-lasim -lactscmcli -lactscm -ltracelib -lvlsilib_sh \
 		-lm -ldl -ledit $(LIBXYCE) -lz

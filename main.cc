@@ -41,7 +41,7 @@ static ActId *my_parse_id (const char *s)
    return ActId::parseId (s);
 }
 
-static void signal_handler (int sig)
+void actsim_sigint (int sig)
 {
   LispInterruptExecution = 1;
   SimDES::interrupt();
@@ -98,83 +98,6 @@ int actsim_interrupted (void)
 {
   return LispInterruptExecution ? 1 : 0;
 }
-
-/*
- * ACTSIM_PLUGIN: this file is being compiled for the library that a
- * Verilog simulator loads (vpi/plugin). There actsim is a guest: it has
- * no main() and it is not a VPI provider.
- */
-#ifndef ACTSIM_PLUGIN
-int process_vpi_run (int argc, char **argv)
-{
-  if (argc != 1) {
-    fprintf (stderr, "Usage: %s\n", argv[0]);
-    return LISP_RET_ERROR;
-  }
-  if (!actsim_vpi_run ()) {
-    return LISP_RET_ERROR;
-  }
-  return LISP_RET_TRUE;
-}
-
-int process_vpi_reset_on (int argc, char **argv)
-{
-  int level = 1;
-  if (argc != 2 && argc != 3) {
-    fprintf (stderr, "Usage: %s <name> [0|1]\n", argv[0]);
-    return LISP_RET_ERROR;
-  }
-  if (argc == 3) {
-    if (strcmp (argv[2], "0") == 0) {
-      level = 0;
-    }
-    else if (strcmp (argv[2], "1") != 0) {
-      fprintf (stderr, "%s: the level must be 0 or 1\n", argv[0]);
-      return LISP_RET_ERROR;
-    }
-  }
-  if (!actsim_vpi_reset_on (argv[1], level)) {
-    return LISP_RET_ERROR;
-  }
-  return LISP_RET_TRUE;
-}
-
-int process_vpi_clock (int argc, char **argv)
-{
-  if (argc != 2) {
-    fprintf (stderr, "Usage: %s <name>\n", argv[0]);
-    return LISP_RET_ERROR;
-  }
-  if (!actsim_vpi_clock (argv[1])) {
-    return LISP_RET_ERROR;
-  }
-  return LISP_RET_TRUE;
-}
-
-int process_vpi_chan_pins (int argc, char **argv)
-{
-  if (argc != 4) {
-    fprintf (stderr, "Usage: %s <valid> <ready> <data>\n", argv[0]);
-    return LISP_RET_ERROR;
-  }
-  if (!actsim_vpi_chan_pins (argv[1], argv[2], argv[3])) {
-    return LISP_RET_ERROR;
-  }
-  return LISP_RET_TRUE;
-}
-
-int process_vpi_chan_depth (int argc, char **argv)
-{
-  if (argc != 2) {
-    fprintf (stderr, "Usage: %s <n>\n", argv[0]);
-    return LISP_RET_ERROR;
-  }
-  if (!actsim_vpi_chan_depth (atoi (argv[1]))) {
-    return LISP_RET_ERROR;
-  }
-  return LISP_RET_TRUE;
-}
-#endif /* !ACTSIM_PLUGIN */
 
 int process_cycle (int argc, char **argv)
 {
@@ -916,20 +839,13 @@ static int id_to_siminfo_glob_raw (char *s,
 }
 
 
-
-/*------------------------------------------------------------------------
- *
- *  Entry points for external interfaces (VPI)
- *
- *------------------------------------------------------------------------
- */
-
 /*
- * Returns 1 if "s" names a Boolean (type 0) or integer (type 1) that
- * has simulation state, and sets its type and global offset. Quiet on
- * failure.
+ * The lookup of the "set" and "get" commands for code that probes for
+ * names (vpi/ext_ctl.cc): 1 if "s" has simulation state, with its type
+ * (0 = Boolean, 1 = integer, 2 = channel) and global offset. No
+ * messages on failure.
  */
-int actsim_ext_lookup (const char *s, int *ptype, int *poffset)
+int actsim_lookup_quiet (const char *s, int *ptype, int *poffset)
 {
   int ret;
   char *tmp;
@@ -944,61 +860,11 @@ int actsim_ext_lookup (const char *s, int *ptype, int *poffset)
   ret = id_to_siminfo_glob (tmp, ptype, poffset, NULL);
   _lookup_quiet = 0;
   FREE (tmp);
-  if (ret && (*ptype != 0 && *ptype != 1)) {
-    return 0;
-  }
   return ret;
 }
 
-/*
- * Returns 1 if "s" names a channel that has simulation state, and sets
- * its global offset. Quiet on failure.
- */
-int actsim_ext_lookup_chan (const char *s, int *poffset)
-{
-  int ret, type;
-  char *tmp;
-
-  if (!glob_sim) return 0;
-  if (!_lookup_null) {
-    _lookup_null = fopen ("/dev/null", "w");
-    if (!_lookup_null) return 0;
-  }
-  tmp = Strdup (s);
-  _lookup_quiet = 1;
-  ret = id_to_siminfo_glob (tmp, &type, poffset, NULL);
-  _lookup_quiet = 0;
-  FREE (tmp);
-  if (ret && type != 2) {
-    return 0;
-  }
-  return ret;
-}
-
-/*
- * Returns the declared width of the integer "s", or -1 if "s" is not
- * an integer. (The state of an integer is 1 bit wide until the
- * variable is first assigned, so the width has to come from the type.)
- */
-int actsim_ext_int_width (const char *s)
-{
-  int w = -1;
-  ActId *id;
-  Array *aref = NULL;
-
-  if (!glob_top) return -1;
-  id = my_parse_id (s);
-  if (!id) return -1;
-  InstType *it = glob_top->CurScope()->FullLookup (id, &aref);
-  if (it && TypeFactory::isIntType (it) && !TypeFactory::isParamType (it)
-      && !TypeFactory::isChanType (it)) {
-    w = TypeFactory::bitWidth (it);
-  }
-  delete id;
-  return w;
-}
-
-static void _ext_propagate (int type, int offset)
+/* a variable was set from outside the design: wake up what reads it */
+void actsim_wake_fanout (int type, int offset)
 {
   SimDES **arr;
   arr = glob_sim->getFO (offset, type);
@@ -1010,88 +876,8 @@ static void _ext_propagate (int type, int offset)
   }
 }
 
-/*
- * Variables that the environment (the "set" command, a VPI
- * application) has driven. actsim_ext_reset keeps their values.
- */
-static struct iHashtable *_ext_driven = NULL;
-
-static void _ext_mark_driven (int type, int offset)
-{
-  unsigned long key = ((unsigned long)type) | (((unsigned long)offset) << 2);
-  if (!_ext_driven) {
-    _ext_driven = ihash_new (8);
-  }
-  if (!ihash_lookup (_ext_driven, key)) {
-    ihash_add (_ext_driven, key);
-  }
-}
-
-/*
- * Set a Boolean at a global offset to val (0, 1, or 2 for X) as the
- * environment, and wake up its fanout.
- */
-void actsim_ext_set_bool (int offset, int val)
-{
-  _ext_mark_driven (0, offset);
-  const ActSim::watchpt_bucket *nm;
-  if ((nm = glob_sim->chkWatchPt (0, offset))) {
-    int oval = glob_sim->getBool (offset);
-    if (oval != val) {
-      BigInt tm = SimDES::CurTime();
-      printf ("[");
-      tm.decPrint (stdout, 20);
-      printf ("] <[env]> ");
-      printf ("%s := %c\n", nm->s, (val == 2 ? 'X' : ((char)val + '0')));
-
-      BigInt tmpv;
-      tmpv = val;
-
-      glob_sim->recordTrace (nm, 0, ACT_CHAN_IDLE, tmpv);
-    }
-  }
-  glob_sim->setBool (offset, val);
-  _ext_propagate (0, offset);
-}
-
-/*
- * Set an integer at a global offset as the environment, and wake up
- * its fanout. The width of rd must be the width of the variable.
- */
-void actsim_ext_set_int (int offset, BigInt &rd)
-{
-  _ext_mark_driven (1, offset);
-  BigInt *otmp = glob_sim->getInt (offset);
-  const ActSim::watchpt_bucket *nm;
-  if ((nm = glob_sim->chkWatchPt (1, offset))) {
-    if (*otmp != rd) {
-      BigInt tm = SimDES::CurTime();
-      printf ("[");
-      tm.decPrint (stdout, 20);
-      printf ("] <[env]> ");
-      printf ("%s := ", nm->s);
-      rd.decPrint (stdout);
-      printf (" (0x");
-      rd.hexPrint (stdout);
-      printf (")\n");
-
-      glob_sim->recordTrace (nm, 1, ACT_CHAN_IDLE, rd);
-    }
-  }
-  glob_sim->setInt (offset, rd);
-  _ext_propagate (1, offset);
-}
-
-static bool _ext_kill_event (Event *e)
-{
-  if (!actsim_vpi_owns (e->getObj())) {
-    /* dropped, without being run, when its time comes */
-    e->Remove ();
-  }
-  return false;
-}
-
-static SDF *_read_sdf (void)
+/* the SDF file named in the configuration, if any */
+SDF *actsim_read_sdf (void)
 {
   SDF *sdf_data = NULL;
   if (config_exists ("sim.sdf_file")) {
@@ -1104,76 +890,6 @@ static SDF *_read_sdf (void)
     }
   }
   return sdf_data;
-}
-
-/*
- * Bring the design back to its initial state without restarting
- * actsim: the simulation is built again as at start-up, so every
- * variable, channel and process starts over. What is kept:
- *   - the current time, and the pending events of VPI applications;
- *   - the values of the variables driven by the environment;
- *   - watch/trace/break points, open trace files and the options set
- *     by commands (random delays, seed, warnings, filter).
- * Pending events of the design are dropped. Must not be called from
- * inside an event of the design.
- */
-int actsim_ext_reset (void)
-{
-  struct driven_val {
-    int type, off, bval;
-    BigInt ival;
-  };
-  driven_val *vals = NULL;
-  int nvals = 0;
-
-  if (_ext_driven && _ext_driven->n > 0) {
-    ihash_iter_t it;
-    ihash_bucket_t *b;
-    vals = new driven_val[_ext_driven->n];
-    ihash_iter_init (_ext_driven, &it);
-    while ((b = ihash_iter_next (_ext_driven, &it))) {
-      vals[nvals].type = b->key & 0x3;
-      vals[nvals].off = b->key >> 2;
-      if (vals[nvals].type == 0) {
-	vals[nvals].bval = glob_sim->getBool (vals[nvals].off);
-      }
-      else {
-	vals[nvals].ival = *(glob_sim->getInt (vals[nvals].off));
-      }
-      nvals++;
-    }
-  }
-
-  SimDES::matchPendingEvent (_ext_kill_event);
-
-  ActSimCore::Settings keep;
-  glob_sim->moveSettingsTo (&keep);
-  delete glob_sim;
-  /* the model substitutions were reported when the design was first built */
-  int subst = Act::lang_subst;
-  Act::lang_subst = 0;
-  glob_sim = new ActSim (glob_top, _read_sdf ());
-  Act::lang_subst = subst;
-  glob_sim->takeSettings (&keep);
-  glob_sim->runInit ();
-  ActExclConstraint::_sc = glob_sim;
-
-  for (int i=0; i < nvals; i++) {
-    if (vals[i].type == 0) {
-      if (vals[i].bval != 2) {
-	glob_sim->setBool (vals[i].off, vals[i].bval);
-	_ext_propagate (0, vals[i].off);
-      }
-    }
-    else {
-      glob_sim->setInt (vals[i].off, vals[i].ival);
-      _ext_propagate (1, vals[i].off);
-    }
-  }
-  if (vals) {
-    delete [] vals;
-  }
-  return 1;
 }
 
 
@@ -2419,13 +2135,6 @@ struct LispCliCommand Cmds[] = {
   { "step", "[n] - run the next [n] events", process_step },
   { "advance", "<delay> - run for <delay> time", process_advance },
   { "cycle", "- run until simulation stops", process_cycle },
-#ifndef ACTSIM_PLUGIN
-  { "vpi_run", "- hand the simulation to the VPI applications loaded with -l", process_vpi_run },
-  { "vpi_reset_on", "<name> [0|1] - during vpi_run, re-initialize the design when the VPI application drives <name> to the level (default 1)", process_vpi_reset_on },
-  { "vpi_clock", "<name> - show the channel ports of the top-level process to the VPI application as valid/ready pins, clocked by the rising edges of <name>", process_vpi_clock },
-  { "vpi_chan_pins", "<valid> <ready> <data> - names of the pins of a channel port (before vpi_clock; default: valid ready data)", process_vpi_chan_pins },
-  { "vpi_chan_depth", "<n> - words a channel port takes from its pins ahead of the design before ready drops (default 2)", process_vpi_chan_depth },
-#endif
 
   { "pending", "- dump pending events", process_pending },
   
@@ -2542,7 +2251,7 @@ list_t *actsim_setup (int argc, char **argv)
   int monitors = 0;
   list_t *vpi_libs = list_new ();
 
-  actsim_vpi_set_args (argc, argv);
+  actsim_ext_set_args (argc, argv);
   
   while ((ch = getopt (argc, argv, "mS:p:nit:l:")) != -1) {
     switch (ch) {
@@ -2648,7 +2357,7 @@ list_t *actsim_setup (int argc, char **argv)
   glob_sp->run (p);
 
   /* check if we have an SDF file specified */
-  SDF *sdf_data = _read_sdf ();
+  SDF *sdf_data = actsim_read_sdf ();
   
   if (monitors) {
     ActExclMonitor::enable = true;
@@ -2665,13 +2374,21 @@ list_t *actsim_setup (int argc, char **argv)
   return vpi_libs;
 }
 
-#ifdef ACTSIM_PLUGIN
-
-/* the commands of the prompt, without a terminal */
-void actsim_cli_init (void)
+/*
+ * The command interpreter with the commands above. With a terminal:
+ * the prompt of the actsim program, with its history. Without: for a
+ * host that passes command lines (actsim_cli_run).
+ */
+void actsim_cli_init (int terminal)
 {
   LispInit ();
-  LispCliInitPlain ("", Cmds, sizeof (Cmds)/sizeof (Cmds[0]));
+  if (terminal) {
+    LispCliInit (NULL, ".actsim_history", "actsim> ", Cmds,
+		 sizeof (Cmds)/sizeof (Cmds[0]));
+  }
+  else {
+    LispCliInitPlain ("", Cmds, sizeof (Cmds)/sizeof (Cmds[0]));
+  }
 }
 
 /* run one line of commands as if typed at the prompt */
@@ -2692,25 +2409,9 @@ void actsim_cli_run (const char *cmd)
   clr_interrupt ();
 }
 
-#else
-
-int main (int argc, char **argv)
+/* read commands until the end of the input, then end the simulation */
+int actsim_cli_loop (void)
 {
-  list_t *vpi_libs = actsim_setup (argc, argv);
-
-  signal (SIGINT, signal_handler);
-
-  for (listitem_t *li = list_first (vpi_libs); li; li = list_next (li)) {
-    if (!actsim_vpi_load ((char *) list_value (li))) {
-      fatal_error ("Could not load VPI application `%s'",
-		   (char *) list_value (li));
-    }
-  }
-
-  LispInit ();
-  LispCliInit (NULL, ".actsim_history", "actsim> ", Cmds,
-	       sizeof (Cmds)/sizeof (Cmds[0]));
-
   while (!LispCliRun (stdin)) {
     if (LispInterruptExecution) {
       fprintf (stderr, " *** interrupted\n");
@@ -2724,4 +2425,3 @@ int main (int argc, char **argv)
 
   return 0;
 }
-#endif /* ACTSIM_PLUGIN */

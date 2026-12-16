@@ -64,6 +64,8 @@
 #include <deque>
 #include <map>
 #include "actsim.h"
+#include <lisp.h>
+#include <lispCli.h>
 #include "vpi_user.h"
 #include "ext_ctl.h"
 
@@ -227,8 +229,6 @@ static bool _loaded = false;
 static bool _running = false;
 static bool _finish = false;
 static bool _in_ro = false;
-static int _vargc = 0;
-static char **_vargv = NULL;
 
 static s_vpi_error_info _err;
 static char _errmsg[1024];
@@ -847,11 +847,6 @@ int VpiTimer::Step (Event *ev)
   _call (cb);
   delete cb;
   return 1;
-}
-
-int actsim_vpi_owns (SimDES *obj)
-{
-  return (_timer && obj == _timer) ? 1 : 0;
 }
 
 /*------------------------------------------------------------------------
@@ -1502,7 +1497,7 @@ static void _settle (void)
   }
 }
 
-int actsim_vpi_run (void)
+static int actsim_vpi_run (void)
 {
   if (!_loaded) {
     fprintf (stderr, "vpi_run: no VPI application loaded (use -l <lib>)\n");
@@ -1579,7 +1574,7 @@ int actsim_vpi_run (void)
  *  Loading
  *------------------------------------------------------------------------
  */
-int actsim_vpi_reset_on (const char *name, int level)
+static int actsim_vpi_reset_on (const char *name, int level)
 {
   _reset_failed = true;
   if (!_loaded) {
@@ -1596,7 +1591,7 @@ int actsim_vpi_reset_on (const char *name, int level)
   return 1;
 }
 
-int actsim_vpi_clock (const char *name)
+static int actsim_vpi_clock (const char *name)
 {
   _clock_failed = true;
   if (!_loaded) {
@@ -1621,7 +1616,7 @@ int actsim_vpi_clock (const char *name)
   return 1;
 }
 
-int actsim_vpi_chan_pins (const char *valid, const char *ready, const char *data)
+static int actsim_vpi_chan_pins (const char *valid, const char *ready, const char *data)
 {
   if (_clk_sig) {
     fprintf (stderr, "vpi_chan_pins: give it before vpi_clock\n");
@@ -1633,7 +1628,7 @@ int actsim_vpi_chan_pins (const char *valid, const char *ready, const char *data
   return 1;
 }
 
-int actsim_vpi_chan_depth (int n)
+static int actsim_vpi_chan_depth (int n)
 {
   if (n < 1) {
     fprintf (stderr, "vpi_chan_depth: the depth must be at least 1\n");
@@ -1641,17 +1636,6 @@ int actsim_vpi_chan_depth (int n)
   }
   _chan_depth = n;
   return 1;
-}
-
-void actsim_vpi_set_args (int argc, char **argv)
-{
-  /* a copy: Act::Init and getopt rearrange the originals */
-  _vargc = argc;
-  MALLOC (_vargv, char *, argc + 1);
-  for (int i = 0; i < argc; i++) {
-    _vargv[i] = Strdup (argv[i]);
-  }
-  _vargv[argc] = NULL;
 }
 
 int actsim_vpi_load (const char *spec)
@@ -1676,6 +1660,8 @@ int actsim_vpi_load (const char *spec)
   _mk_top ();
   if (!_timer) {
     _timer = new VpiTimer ();
+    /* the application's timers outlive a reset of the design */
+    actsim_ext_keep_events (_timer);
   }
   ActSimCore::extChanged = _ext_changed;
   _loaded = true;
@@ -1703,6 +1689,93 @@ int actsim_vpi_load (const char *spec)
     (**tab) ();
   }
   return 1;
+}
+
+/*------------------------------------------------------------------------
+ *  Commands
+ *------------------------------------------------------------------------
+ */
+static int process_vpi_run (int argc, char **argv)
+{
+  if (argc != 1) {
+    fprintf (stderr, "Usage: %s\n", argv[0]);
+    return LISP_RET_ERROR;
+  }
+  if (!actsim_vpi_run ()) {
+    return LISP_RET_ERROR;
+  }
+  return LISP_RET_TRUE;
+}
+
+static int process_vpi_reset_on (int argc, char **argv)
+{
+  int level = 1;
+  if (argc != 2 && argc != 3) {
+    fprintf (stderr, "Usage: %s <name> [0|1]\n", argv[0]);
+    return LISP_RET_ERROR;
+  }
+  if (argc == 3) {
+    if (strcmp (argv[2], "0") == 0) {
+      level = 0;
+    }
+    else if (strcmp (argv[2], "1") != 0) {
+      fprintf (stderr, "%s: the level must be 0 or 1\n", argv[0]);
+      return LISP_RET_ERROR;
+    }
+  }
+  if (!actsim_vpi_reset_on (argv[1], level)) {
+    return LISP_RET_ERROR;
+  }
+  return LISP_RET_TRUE;
+}
+
+static int process_vpi_clock (int argc, char **argv)
+{
+  if (argc != 2) {
+    fprintf (stderr, "Usage: %s <name>\n", argv[0]);
+    return LISP_RET_ERROR;
+  }
+  if (!actsim_vpi_clock (argv[1])) {
+    return LISP_RET_ERROR;
+  }
+  return LISP_RET_TRUE;
+}
+
+static int process_vpi_chan_pins (int argc, char **argv)
+{
+  if (argc != 4) {
+    fprintf (stderr, "Usage: %s <valid> <ready> <data>\n", argv[0]);
+    return LISP_RET_ERROR;
+  }
+  if (!actsim_vpi_chan_pins (argv[1], argv[2], argv[3])) {
+    return LISP_RET_ERROR;
+  }
+  return LISP_RET_TRUE;
+}
+
+static int process_vpi_chan_depth (int argc, char **argv)
+{
+  if (argc != 2) {
+    fprintf (stderr, "Usage: %s <n>\n", argv[0]);
+    return LISP_RET_ERROR;
+  }
+  if (!actsim_vpi_chan_depth (atoi (argv[1]))) {
+    return LISP_RET_ERROR;
+  }
+  return LISP_RET_TRUE;
+}
+
+static struct LispCliCommand vpi_cmds[] = {
+  { "vpi_run", "- hand the simulation to the VPI applications loaded with -l", process_vpi_run },
+  { "vpi_reset_on", "<name> [0|1] - during vpi_run, re-initialize the design when the VPI application drives <name> to the level (default 1)", process_vpi_reset_on },
+  { "vpi_clock", "<name> - show the channel ports of the top-level process to the VPI application as valid/ready pins, clocked by the rising edges of <name>", process_vpi_clock },
+  { "vpi_chan_pins", "<valid> <ready> <data> - names of the pins of a channel port (before vpi_clock; default: valid ready data)", process_vpi_chan_pins },
+  { "vpi_chan_depth", "<n> - words a channel port takes from its pins ahead of the design before ready drops (default 2)", process_vpi_chan_depth },
+};
+
+void actsim_vpi_add_commands (void)
+{
+  LispCliAddCommands (NULL, vpi_cmds, sizeof (vpi_cmds)/sizeof (vpi_cmds[0]));
 }
 
 /*------------------------------------------------------------------------
@@ -2250,8 +2323,11 @@ PLI_INT32 vpi_control (PLI_INT32 operation, ...)
 PLI_INT32 vpi_get_vlog_info (p_vpi_vlog_info vlog_info_p)
 {
   if (!vlog_info_p) return 0;
-  vlog_info_p->argc = _vargc;
-  vlog_info_p->argv = _vargv;
+  int argc;
+  char **argv;
+  actsim_ext_get_args (&argc, &argv);
+  vlog_info_p->argc = argc;
+  vlog_info_p->argv = argv;
   vlog_info_p->product = (PLI_BYTE8 *) ACTSIM_VPI_PRODUCT;
   vlog_info_p->version = (PLI_BYTE8 *) ACTSIM_VPI_VERSION;
   return 1;
