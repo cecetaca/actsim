@@ -11,15 +11,21 @@ valid/ready pins. Without ``ACT_TOPLEVEL`` the process is *toplevel* itself,
 looked for in ``<toplevel>.act`` next to the first Verilog source. The pytest
 plugin :mod:`cocotb_actsim.pytest_plugin` swaps :func:`run` in when
 ``SIM=actsim``.
+
+What else a run can be told is listed once, in :class:`launch.Settings`.
 """
 
 import os
 import sys
 import tempfile
+from dataclasses import fields
 from pathlib import Path
 from typing import Dict, List, Mapping, Optional, Sequence
 
-from .launch import DEFAULT_SETTLE, LaunchError, launch, params_from_env, read_results
+from .launch import LaunchError, Settings, launch, params_from_env, read_results
+
+#: the settings, by name
+_SETTINGS = {f.name: f for f in fields(Settings)}
 
 
 def _find_act_top(
@@ -53,6 +59,30 @@ def _find_act_top(
     )
 
 
+def _cocotb_env(
+    toplevel: str,
+    module: str,
+    python_search: Optional[Sequence[os.PathLike]],
+    extra_env: Optional[Mapping[str, str]],
+    testcase: Optional[str],
+    seed: Optional[int],
+) -> Dict[str, str]:
+    """The environment that tells cocotb what to run (2.x and 1.x names)."""
+    env: Dict[str, str] = dict(os.environ)
+    env.update({k: str(v) for k, v in (extra_env or {}).items()})
+    env["COCOTB_TOPLEVEL"] = env["TOPLEVEL"] = toplevel
+    env["COCOTB_TEST_MODULES"] = env["MODULE"] = module
+    if testcase is not None:
+        env["COCOTB_TESTCASE"] = env["TESTCASE"] = testcase
+    if seed is not None:
+        env["COCOTB_RANDOM_SEED"] = env["RANDOM_SEED"] = str(seed)
+    search = [str(p) for p in python_search or []] + sys.path
+    if env.get("PYTHONPATH"):
+        search.append(env["PYTHONPATH"])
+    env["PYTHONPATH"] = os.pathsep.join(p for p in search if p)
+    return env
+
+
 def run(
     toplevel: str,
     module: str,
@@ -65,24 +95,12 @@ def run(
     testcase: Optional[str] = None,
     seed: Optional[int] = None,
     waves: Optional[bool] = None,
-    sim_args: Optional[Sequence[str]] = None,
-    act_path: Sequence[os.PathLike] = (),
-    confs: Sequence[os.PathLike] = (),
-    prelude: Sequence[str] = (),
-    random_timing: Optional[bool] = None,
-    actsim_seed: Optional[int] = None,
-    actsim: Optional[str] = None,
-    reset: Optional[str] = None,
-    timescale: Optional[float] = None,
-    settle: Optional[str] = None,
-    dut: Optional[str] = None,
-    clock: Optional[str] = None,
-    chan_pins: Optional[str] = None,
-    chan_depth: Optional[int] = None,
-    **ignored,
+    **kwargs,
 ) -> str:
     """Simulate with actsim; same call as ``cocotb_test.simulator.run``.
 
+    The fields of :class:`launch.Settings` are also keywords (``clock``,
+    ``reset``, ``prelude``...); those not given come from the environment.
     Arguments that only make sense for Verilog (``simulator``, ``includes``,
     ``defines``, ``compile_args``...) are accepted and ignored. Returns the
     results file; raises :class:`SystemExit` when a test fails, like
@@ -93,21 +111,7 @@ def run(
     sim_dir = Path(sim_build).resolve()
     sim_dir.mkdir(parents=True, exist_ok=True)
 
-    env: Dict[str, str] = dict(os.environ)
-    env.update({k: str(v) for k, v in (extra_env or {}).items()})
-    env["COCOTB_TOPLEVEL"] = toplevel
-    env["COCOTB_TEST_MODULES"] = module
-    env["MODULE"] = module  # cocotb 1.x
-    env["TOPLEVEL"] = toplevel
-    if testcase is not None:
-        env["COCOTB_TESTCASE"] = env["TESTCASE"] = testcase
-    if seed is not None:
-        env["COCOTB_RANDOM_SEED"] = env["RANDOM_SEED"] = str(seed)
-    search = [str(p) for p in python_search or []] + sys.path
-    if env.get("PYTHONPATH"):
-        search.append(env["PYTHONPATH"])
-    env["PYTHONPATH"] = os.pathsep.join(p for p in search if p)
-
+    env = _cocotb_env(toplevel, module, python_search, extra_env, testcase, seed)
     if not os.environ.get("COCOTB_RESULTS_FILE"):
         fd, results = tempfile.mkstemp(prefix="", suffix="_results.xml", dir=sim_dir)
         os.close(fd)
@@ -118,39 +122,15 @@ def run(
     params = params_from_env(env)
     params.update(parameters or {})
 
+    settings = {k: v for k, v in kwargs.items() if k in _SETTINGS}
     if waves is None:
         waves = bool(int(os.environ.get("WAVES", "0")))
-    if random_timing is None:
-        random_timing = os.environ.get("ACTSIM_RANDOM", "0") == "1"
-    if actsim_seed is None and os.environ.get("ACTSIM_SEED"):
-        actsim_seed = int(os.environ["ACTSIM_SEED"])
-    prelude = list(prelude) + os.environ.get("ACTSIM_PRELUDE", "").split(";")
-    if reset is None:
-        reset = os.environ.get("ACTSIM_RESET") or None
-    if timescale is None and os.environ.get("ACTSIM_TIMESCALE"):
-        timescale = float(os.environ["ACTSIM_TIMESCALE"])
-    if settle is None:
-        settle = os.environ.get("ACTSIM_SETTLE", DEFAULT_SETTLE)
-    if dut is None:
-        dut = os.environ.get("ACT_TOPLEVEL") or None
-    if clock is None:
-        clock = os.environ.get("ACTSIM_CLOCK") or None
-    if chan_pins is None:
-        chan_pins = os.environ.get("ACTSIM_CHAN_PINS") or None
-    if chan_depth is None and os.environ.get("ACTSIM_CHAN_DEPTH"):
-        chan_depth = int(os.environ["ACTSIM_CHAN_DEPTH"])
-    act_path = [*act_path, *filter(None, os.environ.get("ACT_INCLUDE_DIRS", "").split())]
+    settings["waves"] = str(sim_dir / f"{toplevel}.vcd") if waves else None
 
     try:
         sources = _find_act_top(toplevel, act_sources, verilog_sources, python_search)
-        rc = launch(
-            toplevel, sources, cwd=sim_dir, parameters=params, confs=confs,
-            act_path=act_path, prelude=prelude, random_timing=random_timing,
-            seed=actsim_seed, waves=str(sim_dir / f"{toplevel}.vcd") if waves else None,
-            actsim=actsim, sim_args=sim_args or (), env=env, reset=reset,
-            timescale=timescale, settle=settle, dut=dut, clock=clock,
-            chan_pins=chan_pins, chan_depth=chan_depth,
-        )
+        rc = launch(toplevel, sources, cwd=sim_dir, parameters=params, env=env,
+                    **settings)
     except LaunchError as err:
         raise SystemExit(f"ERROR: {err}") from None
     if rc != 0:
@@ -181,30 +161,25 @@ if _Runner is not None:
             runner.test(hdl_toplevel="fifo", test_module="test_fifo")
 
         There is no compile step: :meth:`build` only records the sources.
-        Extra settings: *act_path*, *confs*, *prelude*, *reset*, *random_timing*,
-        *actsim_seed*, *timescale*, *settle*, *dut*, *clock*, *chan_pins*,
-        *chan_depth* attributes, set before :meth:`test`. With *dut* (the ACT
-        process, when it is not the top-level name of the testbench) cocotb
-        finds the design under the name of that process.
+        The fields of :class:`launch.Settings` are attributes, set before
+        :meth:`test` (*clock*, *reset*, *dut*, *prelude*...), except
+        *sim_args* and *waves*, which are the *test_args* and *waves* of
+        the cocotb API. With *dut* (the ACT process, when it is not the
+        top-level name of the testbench) cocotb finds the design under the
+        name of that process.
         """
 
         supported_gpi_interfaces = {"verilog": ["vpi"]}
 
+        #: the settings that are attributes
+        _attributes = [n for n in _SETTINGS if n not in ("sim_args", "waves")]
+
         def __init__(self) -> None:
             super().__init__()
             self.act_sources: List[Path] = []
-            self.act_path: List[os.PathLike] = []
-            self.confs: List[os.PathLike] = []
-            self.prelude: List[str] = []
-            self.random_timing = False
-            self.actsim_seed: Optional[int] = None
-            self.reset: Optional[str] = None
-            self.timescale: Optional[float] = None
-            self.settle: str = DEFAULT_SETTLE
-            self.dut: Optional[str] = None
-            self.clock: Optional[str] = None
-            self.chan_pins: Optional[str] = None
-            self.chan_depth: Optional[int] = None
+            defaults = Settings()
+            for name in self._attributes:
+                setattr(self, name, getattr(defaults, name))
 
         def _simulator_in_path(self) -> None:
             from .launch import find_actsim
@@ -230,40 +205,19 @@ if _Runner is not None:
             return []
 
         def _test_command(self):
+            settings = Settings().update(
+                **{name: getattr(self, name) for name in self._attributes},
+                sim_args=self.test_args,
+                waves=(str(self.build_dir / f"{self.sim_hdl_toplevel}.vcd")
+                       if self.waves else None),
+            )
             cmd = [sys.executable, "-m", "cocotb_actsim.launch",
                    "--top", self.sim_hdl_toplevel]
             for s in self.act_sources:
                 cmd += ["--source", str(s)]
             for k, v in self.parameters.items():
                 cmd += ["--param", f"{k}={v}"]
-            for d in self.act_path:
-                cmd += ["--act-path", str(d)]
-            for c in self.confs:
-                cmd += ["--conf", str(c)]
-            if self.prelude:
-                cmd += ["--prelude", ";".join(self.prelude)]
-            if self.dut:
-                cmd += ["--dut", self.dut]
-            if self.clock:
-                cmd += ["--clock", self.clock]
-            if self.chan_pins:
-                cmd += ["--chan-pins", self.chan_pins]
-            if self.chan_depth is not None:
-                cmd += ["--chan-depth", str(int(self.chan_depth))]
-            if self.reset:
-                cmd += ["--reset", self.reset]
-            if self.timescale is not None:
-                cmd += ["--timescale", repr(float(self.timescale))]
-            cmd += ["--settle", self.settle or ""]
-            if self.random_timing:
-                cmd.append("--random")
-            if self.actsim_seed is not None:
-                cmd += ["--seed", str(self.actsim_seed)]
-            if self.waves:
-                cmd += ["--waves", str(self.build_dir / f"{self.sim_hdl_toplevel}.vcd")]
-            for a in self.test_args:
-                cmd.append(f"--sim-arg={a}")
-            return [cmd]
+            return [cmd + settings.to_args()]
 
         def _get_include_options(self, includes):
             return []
@@ -279,7 +233,7 @@ def get_runner(simulator_name: str = "actsim"):
     """Like ``cocotb_tools.runner.get_runner``, with "actsim" added."""
     if simulator_name == "actsim":
         if _Runner is None:
-            raise RuntimeError("the runner class needs cocotb 2.x; use run() instead")
+            raise RuntimeError("the runner class needs cocotb 2.x; use run() above")
         return Actsim()
     from cocotb_tools.runner import get_runner as _get
 

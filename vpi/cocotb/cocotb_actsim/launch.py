@@ -14,6 +14,7 @@ The cocotb settings (COCOTB_TEST_MODULES, COCOTB_RESULTS_FILE, PYTHONPATH...)
 are read from the environment, as with every other cocotb simulator. Template
 parameters of the top process come from PARAM_<NAME> variables and from
 ``--param NAME=VALUE``, matched to the process's ``template<...>`` by name.
+Everything else a run can be told is a field of :class:`Settings`.
 """
 
 import argparse
@@ -24,8 +25,9 @@ import shutil
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
+from dataclasses import dataclass, field, fields
 from pathlib import Path
-from typing import Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
+from typing import Dict, List, Mapping, Optional, Sequence, Tuple
 
 
 class LaunchError(RuntimeError):
@@ -168,7 +170,7 @@ def _libpython() -> str:
 
 
 # ---------------------------------------------------------------------------
-#  Run
+#  Settings
 # ---------------------------------------------------------------------------
 
 #: actsim commands run just before the test (none by default). `cycle'
@@ -179,34 +181,176 @@ DEFAULT_SETTLE = ""
 #: time unit in seconds used with random delays unless one is given
 RANDOM_TIMESCALE = 1e-15
 
+
+def _setting(kind, flag, help, env=None, metavar=None, sep=None, default=None):
+    """One field of Settings: its type, command-line option, environment
+    variable and, for a list, what separates its items in that variable
+    (default: white space)."""
+    meta = {"kind": kind, "flag": flag, "help": help, "env": env,
+            "metavar": metavar, "sep": sep}
+    if kind is list:
+        return field(default_factory=list, metadata=meta)
+    return field(default=default, metadata=meta)
+
+
+@dataclass
+class Settings:
+    """What a run can be told besides the top process, its source and its
+    template parameters. This is the one list of them. Each field is
+
+    - a keyword of :func:`build`, :func:`launch` and ``runner.run``;
+    - an attribute of the runner class ``runner.Actsim``;
+    - an option of the command line (``flag``);
+    - a variable of the environment, for those that have one (``env``):
+      this is how Makefile.actsim passes its variables.
+
+    A value given in one of the first three ways wins over the environment;
+    for a list, the items of both are used.
+    """
+
+    dut: Optional[str] = _setting(
+        str, "--dut", env="ACT_TOPLEVEL", metavar="PROC",
+        help="simulate this process instead of --top (e.g. the design itself, "
+             "ns::proc, where the Verilog testbench has a wrapper)")
+    clock: Optional[str] = _setting(
+        str, "--clock", env="ACTSIM_CLOCK", metavar="NAME",
+        help="show the channel ports of the process as valid/ready pins "
+             "clocked by this top-level signal")
+    chan_pins: Optional[str] = _setting(
+        str, "--chan-pins", env="ACTSIM_CHAN_PINS", metavar="'VALID READY DATA'",
+        help="pin names of a channel port (default: valid ready data)")
+    chan_depth: Optional[int] = _setting(
+        int, "--chan-depth", env="ACTSIM_CHAN_DEPTH", metavar="N",
+        help="words a channel port takes ahead of the design before ready "
+             "drops (default 2)")
+    reset: Optional[str] = _setting(
+        str, "--reset", env="ACTSIM_RESET", metavar="NAME[=LEVEL]",
+        help="re-initialize the design when the test drives this top-level "
+             "signal to LEVEL (default 1)")
+    random_timing: Optional[bool] = _setting(
+        bool, "--random", env="ACTSIM_RANDOM",
+        help="random delays (actsim `random'); in the environment, 1")
+    actsim_seed: Optional[int] = _setting(
+        int, "--seed", env="ACTSIM_SEED", metavar="N",
+        help="seed for actsim's random delays")
+    timescale: Optional[float] = _setting(
+        float, "--timescale", env="ACTSIM_TIMESCALE", metavar="SECONDS",
+        help="actsim time unit (default: actsim's 10 ps, or "
+             f"{RANDOM_TIMESCALE:g} s with random delays)")
+    settle: Optional[str] = _setting(
+        str, "--settle", env="ACTSIM_SETTLE", metavar="CMDS", default=DEFAULT_SETTLE,
+        help="actsim commands run last before the test starts, e.g. `cycle' "
+             "to let the design reach its starting state first (default: none)")
+    prelude: List[str] = _setting(
+        list, "--prelude", env="ACTSIM_PRELUDE", metavar="CMDS", sep=";",
+        help="actsim commands to run before the test, separated by `;'")
+    act_path: List[str] = _setting(
+        list, "--act-path", env="ACT_INCLUDE_DIRS", metavar="DIR",
+        help="extra import folder (added to ACT_PATH)")
+    confs: List[str] = _setting(
+        list, "--conf", env="ACT_CONF", metavar="FILE",
+        help="extra actsim configuration file")
+    sim_args: List[str] = _setting(
+        list, "--sim-arg", metavar="ARG", help="extra actsim option")
+    waves: Optional[str] = _setting(
+        str, "--waves", metavar="FILE.vcd", help="dump all signals to a VCD file")
+    actsim: Optional[str] = _setting(
+        str, "--actsim", env="ACTSIM", metavar="EXE",
+        help="actsim executable (default: actsim on PATH)")
+
+    @classmethod
+    def from_env(cls, env: Mapping[str, str]) -> "Settings":
+        """The settings that *env* holds; an empty variable is not set."""
+        st = cls()
+        for f in fields(cls):
+            kind, var = f.metadata["kind"], f.metadata["env"]
+            raw = (env.get(var) or "").strip() if var else ""
+            if not raw:
+                continue
+            if kind is list:
+                value = [w.strip() for w in raw.split(f.metadata["sep"]) if w.strip()]
+            elif kind is bool:
+                value = raw == "1"
+            else:
+                try:
+                    value = kind(raw)
+                except ValueError:
+                    raise LaunchError(
+                        f"{var}={raw}: expected {kind.__name__}"
+                    ) from None
+            setattr(st, f.name, value)
+        return st
+
+    def update(self, **given) -> "Settings":
+        """Values given explicitly; ``None`` means not given. Each replaces
+        what is set, except that the items of a list go in front of those
+        already there."""
+        known = {f.name: f for f in fields(self)}
+        for name, value in given.items():
+            if name not in known:
+                raise TypeError(f"{name!r} is not a setting (see launch.Settings)")
+            if value is None:
+                continue
+            meta = known[name].metadata
+            if meta["kind"] is list:
+                # one item can hold several, as in --prelude 'a; b'
+                items = [
+                    part.strip()
+                    for item in value
+                    for part in (str(item).split(meta["sep"]) if meta["sep"] else [str(item)])
+                ]
+                value = [i for i in items if i] + getattr(self, name)
+            setattr(self, name, value)
+        return self
+
+    @classmethod
+    def add_arguments(cls, parser: argparse.ArgumentParser) -> None:
+        """One option per setting; an option that is not given parses to
+        ``None`` (to an empty list for a list)."""
+        for f in fields(cls):
+            meta = f.metadata
+            text = meta["help"]
+            if meta["env"]:
+                text += f" [{meta['env']}]"
+            if meta["kind"] is bool:
+                parser.add_argument(meta["flag"], dest=f.name, action="store_const",
+                                    const=True, help=text)
+            elif meta["kind"] is list:
+                parser.add_argument(meta["flag"], dest=f.name, action="append",
+                                    default=[], metavar=meta["metavar"], help=text)
+            else:
+                parser.add_argument(meta["flag"], dest=f.name, type=meta["kind"],
+                                    metavar=meta["metavar"], help=text)
+
+    def to_args(self) -> List[str]:
+        """The command-line options that give these settings."""
+        args: List[str] = []
+        for f in fields(self):
+            flag, value = f.metadata["flag"], getattr(self, f.name)
+            if value is None or value is False:
+                continue
+            if value is True:
+                args.append(flag)
+            else:
+                args += [f"{flag}={v}" for v in (value if isinstance(value, list) else [value])]
+        return args
+
+
+# ---------------------------------------------------------------------------
+#  Run
+# ---------------------------------------------------------------------------
+
 def build(
     top: str,
     sources: Sequence[os.PathLike],
     parameters: Optional[Mapping[str, object]] = None,
-    confs: Iterable[os.PathLike] = (),
-    act_path: Iterable[os.PathLike] = (),
-    prelude: Iterable[str] = (),
-    random_timing: bool = False,
-    seed: Optional[int] = None,
-    waves: Optional[os.PathLike] = None,
-    actsim: Optional[str] = None,
-    sim_args: Iterable[str] = (),
     env: Optional[Mapping[str, str]] = None,
-    reset: Optional[str] = None,
-    timescale: Optional[float] = None,
-    settle: Optional[str] = DEFAULT_SETTLE,
-    dut: Optional[str] = None,
-    clock: Optional[str] = None,
-    chan_pins: Optional[str] = None,
-    chan_depth: Optional[int] = None,
+    **settings,
 ) -> Tuple[List[str], str, Dict[str, str], List[str]]:
     """Return (command, stdin script, environment, unused parameter names).
 
-    *dut* is the process to simulate when it is not *top* (it may be in a
-    namespace: ``ns::proc``); cocotb then finds it under its own name.
-    *clock* shows its channel ports as valid/ready pins; *chan_pins* gives
-    the pin names as ``"VALID READY DATA"`` and *chan_depth* the words a
-    port takes ahead of the design.
+    *settings* are fields of :class:`Settings`; those not given come from
+    *env* (default: the environment of this process).
     """
     if not sources:
         raise LaunchError("no ACT source given")
@@ -215,14 +359,17 @@ def build(
         raise LaunchError(f"ACT source {source} not found")
 
     e: Dict[str, str] = dict(os.environ if env is None else env)
+    st = Settings.from_env(e).update(**settings)
     params = dict(parameters or {})
-    proc = (dut or "").strip() or top
+    # the process to simulate, when it is not the top-level name of the
+    # testbench (it may be in a namespace: ns::proc)
+    proc = (st.dut or "").strip() or top
     expr, unused = top_expression(source, proc, params)
-    if (chan_pins or chan_depth is not None) and not clock:
+    if (st.chan_pins or st.chan_depth is not None) and not st.clock:
         raise LaunchError("channel pin names or depth given without a clock")
 
     # imports: the caller's folders, the top file's folder
-    paths = [str(Path(p).resolve()) for p in act_path]
+    paths = [str(Path(p).resolve()) for p in st.act_path]
     paths.append(str(source.parent))
     if e.get("ACT_PATH"):
         paths.append(e["ACT_PATH"])
@@ -244,8 +391,9 @@ def build(
     if not e.get("COCOTB_TEST_MODULES") and not e.get("MODULE"):
         raise LaunchError("COCOTB_TEST_MODULES is not set")
 
-    cmd = [find_actsim(actsim), "-l", cocotb_vpi_lib()]
-    if timescale is None and random_timing:
+    cmd = [find_actsim(st.actsim), "-l", cocotb_vpi_lib()]
+    timescale = st.timescale
+    if timescale is None and st.random_timing:
         # one random step can take 65535 time units: with a small unit the
         # design stays fast next to the clock of the testbench (with a
         # coarse one it only gets slower: its ports stall the testbench)
@@ -254,38 +402,38 @@ def build(
         if not timescale > 0:
             raise LaunchError(f"time unit {timescale}: expected seconds, above 0")
         cmd += ["-t", repr(float(timescale))]
-    for c in confs:
+    for c in st.confs:
         cmd.append(f"-cnf={Path(c).resolve()}")
-    cmd += list(sim_args)
+    cmd += st.sim_args
     cmd += [str(source), expr]
 
     script: List[str] = []
-    if seed is not None:
-        script.append(f"random_seed {int(seed)}")
-    if random_timing:
+    if st.actsim_seed is not None:
+        script.append(f"random_seed {int(st.actsim_seed)}")
+    if st.random_timing:
         script.append("random")
-    script += [c.strip() for c in prelude if c.strip()]
-    if clock:
-        if chan_pins:
-            names = chan_pins.replace(",", " ").split()
+    script += st.prelude
+    if st.clock:
+        if st.chan_pins:
+            names = st.chan_pins.replace(",", " ").split()
             if len(names) != 3:
                 raise LaunchError(
-                    f"channel pins `{chan_pins}': expected three names, "
+                    f"channel pins `{st.chan_pins}': expected three names, "
                     "VALID READY DATA"
                 )
             script.append("vpi_chan_pins " + " ".join(names))
-        if chan_depth is not None:
-            script.append(f"vpi_chan_depth {int(chan_depth)}")
-        script.append(f"vpi_clock {clock.strip()}")
-    if reset:
-        script.append(reset_command(reset))
-    if waves:
+        if st.chan_depth is not None:
+            script.append(f"vpi_chan_depth {int(st.chan_depth)}")
+        script.append(f"vpi_clock {st.clock.strip()}")
+    if st.reset:
+        script.append(reset_command(st.reset))
+    if st.waves:
         # the dump only holds what is traced when it starts
-        script += ["traceall", f"vcd_start {waves}"]
-    if settle and settle.strip():
+        script += ["traceall", f"vcd_start {st.waves}"]
+    if st.settle and st.settle.strip():
         # commands of the caller that bring the design to its starting
         # state before the test reads anything
-        script += [c.strip() for c in settle.split(";") if c.strip()]
+        script += [c.strip() for c in st.settle.split(";") if c.strip()]
     script.append("vpi_run")
     return cmd, "\n".join(script) + "\n", e, unused
 
@@ -304,7 +452,7 @@ def reset_command(reset: str) -> str:
 
 def launch(top: str, sources: Sequence[os.PathLike], *, cwd=None, verbose=True, **kw) -> int:
     """Run the simulation; returns actsim's exit status (non-zero also when
-    no results file was written)."""
+    no results file was written). *kw* is passed to :func:`build`."""
     cmd, script, env, unused = build(top, sources, **kw)
     results = Path(cwd or ".") / env["COCOTB_RESULTS_FILE"]
     try:
@@ -352,53 +500,24 @@ def params_from_env(env: Mapping[str, str]) -> Dict[str, str]:
 
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="python -m cocotb_actsim.launch", description=__doc__,
-                                formatter_class=argparse.RawDescriptionHelpFormatter)
+                                formatter_class=argparse.RawDescriptionHelpFormatter,
+                                epilog="A name in [brackets] is the environment "
+                                       "variable that gives the same setting.")
     p.add_argument("--top", default=os.environ.get("COCOTB_TOPLEVEL"),
                    help="top process, without template arguments (default: COCOTB_TOPLEVEL)")
-    p.add_argument("--dut", metavar="PROC",
-                   help="simulate this process instead of --top (e.g. the design "
-                        "itself, ns::proc, where the Verilog testbench has a wrapper)")
-    p.add_argument("--clock", metavar="NAME",
-                   help="show the channel ports of the process as valid/ready "
-                        "pins clocked by this top-level signal")
-    p.add_argument("--chan-pins", metavar="'VALID READY DATA'",
-                   help="pin names of a channel port (default: valid ready data)")
-    p.add_argument("--chan-depth", type=int, metavar="N",
-                   help="words a channel port takes ahead of the design before "
-                        "ready drops (default 2)")
     p.add_argument("--source", action="append", default=[], metavar="FILE.act",
                    help="ACT file that defines the top process")
     p.add_argument("--param", action="append", default=[], metavar="NAME=VALUE",
                    help="template parameter (overrides PARAM_NAME)")
-    p.add_argument("--conf", action="append", default=[], metavar="FILE",
-                   help="extra actsim configuration file")
-    p.add_argument("--act-path", action="append", default=[], metavar="DIR",
-                   help="extra import folder (added to ACT_PATH)")
-    p.add_argument("--prelude", action="append", default=[], metavar="CMDS",
-                   help="actsim commands to run before the test, separated by `;'")
-    p.add_argument("--reset", metavar="NAME[=LEVEL]",
-                   help="re-initialize the design when the test drives this "
-                        "top-level signal to LEVEL (default 1)")
-    p.add_argument("--timescale", type=float, metavar="SECONDS",
-                   help="actsim time unit (default: actsim's 10 ps, or "
-                        f"{RANDOM_TIMESCALE:g} s with --random)")
-    p.add_argument("--settle", default=DEFAULT_SETTLE, metavar="CMDS",
-                   help="actsim commands run last before the test starts, e.g. "
-                        "`cycle' to let the design reach its starting state first "
-                        "(default: none)")
-    p.add_argument("--random", action="store_true", help="random delays (actsim `random')")
-    p.add_argument("--seed", type=int, help="seed for actsim's random delays")
-    p.add_argument("--waves", metavar="FILE.vcd", help="dump all signals to a VCD file")
-    p.add_argument("--actsim", help="actsim executable (default: $ACTSIM, then PATH)")
-    p.add_argument("--sim-arg", action="append", default=[], help="extra actsim option")
     p.add_argument("--check", action="store_true",
                    help="exit non-zero when a test failed")
+    Settings.add_arguments(p)
     a = p.parse_args(argv)
+    settings = {f.name: getattr(a, f.name) for f in fields(Settings)}
 
     try:
-        if not a.top and a.dut:
-            a.top = a.dut
-        if not a.top:
+        top = a.top or a.dut
+        if not top:
             raise LaunchError("no top process: use --top or set COCOTB_TOPLEVEL")
         params = params_from_env(os.environ)
         for kv in a.param:
@@ -406,14 +525,7 @@ def main(argv=None) -> int:
                 raise LaunchError(f"--param {kv}: expected NAME=VALUE")
             k, v = kv.split("=", 1)
             params[k] = v
-        prelude = [c for arg in a.prelude for c in arg.split(";")]
-        rc = launch(
-            a.top, a.source, parameters=params, confs=a.conf, act_path=a.act_path,
-            prelude=prelude, random_timing=a.random, seed=a.seed, waves=a.waves,
-            actsim=a.actsim, sim_args=a.sim_arg, reset=a.reset,
-            timescale=a.timescale, settle=a.settle, dut=a.dut, clock=a.clock,
-            chan_pins=a.chan_pins, chan_depth=a.chan_depth,
-        )
+        rc = launch(top, a.source, parameters=params, **settings)
     except LaunchError as err:
         print(f"cocotb-actsim: ERROR: {err}", file=sys.stderr)
         return 2

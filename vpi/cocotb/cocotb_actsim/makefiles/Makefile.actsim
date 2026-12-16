@@ -81,43 +81,15 @@ ifeq ($(strip $(ACT_SOURCES)),)
     $(error ACT_SOURCES is empty: set it to the ACT file that defines $(COCOTB_TOPLEVEL))
 endif
 
+# The launcher reads the variables above from the environment (they are
+# the fields of Settings in cocotb_actsim/launch.py); only what is made
+# from other make variables goes on its command line.
+export ACT_TOPLEVEL ACT_INCLUDE_DIRS ACT_CONF ACTSIM
+export ACTSIM_CLOCK ACTSIM_CHAN_PINS ACTSIM_CHAN_DEPTH ACTSIM_RESET
+export ACTSIM_PRELUDE ACTSIM_SETTLE ACTSIM_RANDOM ACTSIM_SEED ACTSIM_TIMESCALE
+
 ACTSIM_LAUNCH_ARGS  = --top $(COCOTB_TOPLEVEL) --source $(firstword $(ACT_SOURCES))
-ACTSIM_LAUNCH_ARGS += $(foreach d,$(ACT_INCLUDE_DIRS),--act-path $(d))
-ACTSIM_LAUNCH_ARGS += $(foreach c,$(ACT_CONF),--conf $(c))
 ACTSIM_LAUNCH_ARGS += $(foreach a,$(SIM_ARGS) $(EXTRA_ARGS),--sim-arg=$(a))
-ifneq ($(ACTSIM),)
-    ACTSIM_LAUNCH_ARGS += --actsim $(ACTSIM)
-endif
-ifneq ($(strip $(ACTSIM_PRELUDE)),)
-    ACTSIM_LAUNCH_ARGS += --prelude '$(ACTSIM_PRELUDE)'
-endif
-ifneq ($(strip $(ACT_TOPLEVEL)),)
-    ACTSIM_LAUNCH_ARGS += --dut '$(strip $(ACT_TOPLEVEL))'
-endif
-ifneq ($(strip $(ACTSIM_CLOCK)),)
-    ACTSIM_LAUNCH_ARGS += --clock '$(strip $(ACTSIM_CLOCK))'
-endif
-ifneq ($(strip $(ACTSIM_CHAN_PINS)),)
-    ACTSIM_LAUNCH_ARGS += --chan-pins '$(strip $(ACTSIM_CHAN_PINS))'
-endif
-ifneq ($(strip $(ACTSIM_CHAN_DEPTH)),)
-    ACTSIM_LAUNCH_ARGS += --chan-depth $(strip $(ACTSIM_CHAN_DEPTH))
-endif
-ifneq ($(strip $(ACTSIM_RESET)),)
-    ACTSIM_LAUNCH_ARGS += --reset '$(strip $(ACTSIM_RESET))'
-endif
-ifeq ($(ACTSIM_RANDOM),1)
-    ACTSIM_LAUNCH_ARGS += --random
-endif
-ifneq ($(strip $(ACTSIM_TIMESCALE)),)
-    ACTSIM_LAUNCH_ARGS += --timescale $(strip $(ACTSIM_TIMESCALE))
-endif
-ifneq ($(origin ACTSIM_SETTLE),undefined)
-    ACTSIM_LAUNCH_ARGS += --settle '$(strip $(ACTSIM_SETTLE))'
-endif
-ifneq ($(ACTSIM_SEED),)
-    ACTSIM_LAUNCH_ARGS += --seed $(ACTSIM_SEED)
-endif
 ifeq ($(WAVES),1)
     ACTSIM_LAUNCH_ARGS += --waves $(SIM_BUILD)/$(COCOTB_TOPLEVEL).vcd
 endif
