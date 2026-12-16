@@ -27,7 +27,8 @@ TARGETINCSUBDIR=act
 
 OBJS=actsim.o core.o main.o \
 	constraints.o \
-	chpsim.o chpgraph.o prssim.o state.o channel.o xycesim.o
+	chpsim.o chpgraph.o prssim.o state.o channel.o xycesim.o \
+	vpi_actsim.o
 
 
 SRCS=$(OBJS:.o=.cc)
@@ -41,6 +42,6 @@ endif
 include $(ACT_HOME)/scripts/Makefile.std
 
 $(EXE): $(OBJS) $(ACTPASSDEPEND) $(ACT_HOME)/lib/libtracelib.a
-	$(CXX) $(SH_EXE_OPTIONS) $(CFLAGS) $(OBJS) -o $(EXE) -lactannotate $(LIBACTPASS) $(LIBASIM) $(LIBACTSCMCLI) -ltracelib -lm -ldl -ledit $(LIBXYCE) -lz
+	$(CXX) $(SH_EXE_OPTIONS) -rdynamic $(CFLAGS) $(OBJS) -o $(EXE) -lactannotate $(LIBACTPASS) $(LIBASIM) $(LIBACTSCMCLI) -ltracelib -lm -ldl -ledit $(LIBXYCE) -lz
 
 -include Makefile.deps

@@ -114,9 +114,96 @@ char *ActSimCore::_trname[TRACE_NUM_FORMATS] =
   { NULL, NULL, NULL };
 
 
+void (*ActSimCore::extChanged) (void *) = NULL;
+
+/* kept out of line: the callers only test _ext_n */
+void ActSimCore::extWatch (int type, unsigned long off, void *cookie)
+{
+  ihash_bucket_t *b;
+  b = ihash_lookup (_X, ((unsigned long)type) | (off << 2));
+  if (!b) {
+    b = ihash_add (_X, ((unsigned long)type) | (off << 2));
+    _ext_n++;
+  }
+  b->v = cookie;
+}
+
+void ActSimCore::extUnwatch (int type, unsigned long off)
+{
+  if (ihash_lookup (_X, ((unsigned long)type) | (off << 2))) {
+    ihash_delete (_X, ((unsigned long)type) | (off << 2));
+    _ext_n--;
+  }
+}
+
+void ActSimCore::moveSettingsTo (Settings *s)
+{
+  s->W = _W;
+  s->B = _B;
+  s->X = _X;
+  s->ext_n = _ext_n;
+  /* the destructor frees the tables and closes the trace files it
+     finds: leave it empty tables and no files */
+  _W = ihash_new (4);
+  _B = ihash_new (4);
+  _X = ihash_new (4);
+  _ext_n = 0;
+  for (int i=0; i < TRACE_NUM_FORMATS; i++) {
+    s->trfn[i] = _trfn[i];
+    s->tr[i] = _tr[i];
+    _trfn[i] = NULL;
+    _tr[i] = NULL;
+  }
+  s->have_filter = _have_filter;
+  s->match = match;
+  _have_filter = 0;
+  s->sim_rand_when = _sim_rand_when;
+  s->sim_rand = _sim_rand;
+  s->sim_rand_excl = _sim_rand_excl;
+  s->on_warning = _on_warning;
+  s->rand_min = _rand_min;
+  s->rand_max = _rand_max;
+  s->seed = _seed;
+}
+
+void ActSimCore::takeSettings (Settings *s)
+{
+  ihash_free (_W);
+  ihash_free (_B);
+  ihash_free (_X);
+  _W = s->W;
+  _B = s->B;
+  _X = s->X;
+  _ext_n = s->ext_n;
+  for (int i=0; i < TRACE_NUM_FORMATS; i++) {
+    _trfn[i] = s->trfn[i];
+    _tr[i] = s->tr[i];
+  }
+  _have_filter = s->have_filter;
+  match = s->match;
+  _sim_rand_when = s->sim_rand_when;
+  _sim_rand = s->sim_rand;
+  _sim_rand_excl = s->sim_rand_excl;
+  _on_warning = s->on_warning;
+  _rand_min = s->rand_min;
+  _rand_max = s->rand_max;
+  _seed = s->seed;
+}
+
+void ActSimCore::extNotify (int type, unsigned long off)
+{
+  ihash_bucket_t *b;
+  b = ihash_lookup (_X, ((unsigned long)type) | (off << 2));
+  if (b && extChanged) {
+    (*extChanged) (b->v);
+  }
+}
+
 ActSimCore::ActSimCore (Process *p, SDF *sdf)
 {
   _have_filter = 0;
+  _X = ihash_new (4);
+  _ext_n = 0;
   for (int i=0; i < TRACE_NUM_FORMATS; i++) {
     _trfn[i] = NULL;
     _tr[i] = NULL;
@@ -367,6 +454,7 @@ ActSimCore::~ActSimCore()
     FREE (b->v);
   }
   ihash_free (_B);
+  ihash_free (_X);
 
   /*-- instance tables --*/
   _delete_sim_objs (&I, 0);

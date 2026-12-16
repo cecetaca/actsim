@@ -62,6 +62,7 @@ static void usage (char *name)
   fprintf (stderr, " -S <sdf>  : use delay from the specified SDF file.\n");
   fprintf (stderr, " -p <proc> : set <proc> as the top-level for simulation.\n");
   fprintf (stderr, " -m        : monitor exclusive high/low spec constraints.\n");
+  fprintf (stderr, " -l <lib>  : load VPI application <lib>[:<entry>] (e.g. cocotb); start it with the vpi_run command.\n");
   exit (1);
 }
 
@@ -90,6 +91,91 @@ DummyObject *glob_dummy;
 int is_rand_excl()
 {
   return glob_sim->isRandomChoice();
+}
+
+/* vpi_actsim.cc */
+int actsim_vpi_load (const char *spec);
+int actsim_vpi_run (void);
+void actsim_vpi_set_args (int argc, char **argv);
+int actsim_vpi_owns (SimDES *obj);
+int actsim_vpi_reset_on (const char *name, int level);
+int actsim_vpi_clock (const char *name);
+int actsim_vpi_chan_pins (const char *valid, const char *ready, const char *data);
+int actsim_vpi_chan_depth (int n);
+
+int actsim_interrupted (void)
+{
+  return LispInterruptExecution ? 1 : 0;
+}
+
+int process_vpi_run (int argc, char **argv)
+{
+  if (argc != 1) {
+    fprintf (stderr, "Usage: %s\n", argv[0]);
+    return LISP_RET_ERROR;
+  }
+  if (!actsim_vpi_run ()) {
+    return LISP_RET_ERROR;
+  }
+  return LISP_RET_TRUE;
+}
+
+int process_vpi_reset_on (int argc, char **argv)
+{
+  int level = 1;
+  if (argc != 2 && argc != 3) {
+    fprintf (stderr, "Usage: %s <name> [0|1]\n", argv[0]);
+    return LISP_RET_ERROR;
+  }
+  if (argc == 3) {
+    if (strcmp (argv[2], "0") == 0) {
+      level = 0;
+    }
+    else if (strcmp (argv[2], "1") != 0) {
+      fprintf (stderr, "%s: the level must be 0 or 1\n", argv[0]);
+      return LISP_RET_ERROR;
+    }
+  }
+  if (!actsim_vpi_reset_on (argv[1], level)) {
+    return LISP_RET_ERROR;
+  }
+  return LISP_RET_TRUE;
+}
+
+int process_vpi_clock (int argc, char **argv)
+{
+  if (argc != 2) {
+    fprintf (stderr, "Usage: %s <name>\n", argv[0]);
+    return LISP_RET_ERROR;
+  }
+  if (!actsim_vpi_clock (argv[1])) {
+    return LISP_RET_ERROR;
+  }
+  return LISP_RET_TRUE;
+}
+
+int process_vpi_chan_pins (int argc, char **argv)
+{
+  if (argc != 4) {
+    fprintf (stderr, "Usage: %s <valid> <ready> <data>\n", argv[0]);
+    return LISP_RET_ERROR;
+  }
+  if (!actsim_vpi_chan_pins (argv[1], argv[2], argv[3])) {
+    return LISP_RET_ERROR;
+  }
+  return LISP_RET_TRUE;
+}
+
+int process_vpi_chan_depth (int argc, char **argv)
+{
+  if (argc != 2) {
+    fprintf (stderr, "Usage: %s <n>\n", argv[0]);
+    return LISP_RET_ERROR;
+  }
+  if (!actsim_vpi_chan_depth (atoi (argv[1]))) {
+    return LISP_RET_ERROR;
+  }
+  return LISP_RET_TRUE;
 }
 
 int process_cycle (int argc, char **argv)
@@ -584,6 +670,14 @@ int process_goto (int argc, char **argv)
 
 
 /*
+ * Name lookups report failures on stderr, except when they are made on
+ * behalf of an external interface (VPI) that probes for names.
+ */
+static int _lookup_quiet = 0;
+static FILE *_lookup_null = NULL;
+#define LKERR (_lookup_quiet ? _lookup_null : stderr)
+
+/*
  * Given an object pointer and the id within it, return the type and
  * offset.
  */
@@ -600,45 +694,45 @@ static int id_obj_to_siminfo (ActSimObj *obj,
   
   si = glob_sp->getStateInfo (obj->getProc());
   if (!si) {
-    fprintf (stderr, "Could not find info for process `%s'\n", obj->getProc()->getName());
+    fprintf (LKERR, "Could not find info for process `%s'\n", obj->getProc()->getName());
     return 0;
   }
 
   InstType *it;
   if (!(it = si->bnl->cur->FullLookup (id, NULL))) {
-    fprintf (stderr, "Could not find identifier `");
-    id->Print (stderr);
-    fprintf (stderr, "' within process `%s'\n", obj->getProc()->getName());
+    fprintf (LKERR, "Could not find identifier `");
+    id->Print (LKERR);
+    fprintf (LKERR, "' within process `%s'\n", obj->getProc()->getName());
     return 0;
   }
 
   if (TypeFactory::isStructure (it)) {
-    fprintf (stderr, "Identifier `");
-    id->Print (stderr);
-    fprintf (stderr, "' is a structure\n");
+    fprintf (LKERR, "Identifier `");
+    id->Print (LKERR);
+    fprintf (LKERR, "' is a structure\n");
     return 0;
   }
     
   if (!id->validateDeref (si->bnl->cur)) {
-    fprintf (stderr, "Array index is missing/out of bounds in `");
-    id->Print (stderr);
-    fprintf (stderr, "'!\n");
+    fprintf (LKERR, "Array index is missing/out of bounds in `");
+    id->Print (LKERR);
+    fprintf (LKERR, "'!\n");
     return 0;
   }
 
   if (TypeFactory::isParamType (it)) {
-    fprintf (stderr, "Operation only works for a circuit object, not parameter `");
-    id->Print (stderr);
-    fprintf (stderr, "'\n");
+    fprintf (LKERR, "Operation only works for a circuit object, not parameter `");
+    id->Print (LKERR);
+    fprintf (LKERR, "'\n");
     return 0;
   }
 
   // validate the ID first,  then call canonical pointer
   c = id->Canonical (si->bnl->cur, true);
   if (!c) {
-    fprintf (stderr, "Identifier `");
-    id->Print (stderr);
-    fprintf (stderr, "' not found in the design.\n");
+    fprintf (LKERR, "Identifier `");
+    id->Print (LKERR);
+    fprintf (LKERR, "' not found in the design.\n");
     return 0;
   }
   Assert (c, "What?");
@@ -671,9 +765,9 @@ static int id_obj_to_siminfo (ActSimObj *obj,
       id->prune ();
       it = si->bnl->cur->FullLookup (orig, NULL);
       if (!it) {
-	fprintf (stderr, "Could not find identifier `");
-	orig->Print (stderr);
-	fprintf (stderr, "' within process `%s'\n", obj->getProc()->getName());
+	fprintf (LKERR, "Could not find identifier `");
+	orig->Print (LKERR);
+	fprintf (LKERR, "' within process `%s'\n", obj->getProc()->getName());
 	id->setArray (ta);
 	id->Append (tail);
 	return 0;
@@ -687,26 +781,26 @@ static int id_obj_to_siminfo (ActSimObj *obj,
       if (TypeFactory::isStructure (it)) {
 	int off_i, off_b;
 	if (!glob_sim->getLocalDynamicStructOffset (c, si, &off_i, &off_b)) {
-	  fprintf (stderr, "Could not find identifier `");
-	  orig->Print (stderr);
-	  fprintf (stderr, "' within process `%s'\n", obj->getProc()->getName());
+	  fprintf (LKERR, "Could not find identifier `");
+	  orig->Print (LKERR);
+	  fprintf (LKERR, "' within process `%s'\n", obj->getProc()->getName());
 	  return 0;
 	}
 	int off = it->arrayInfo()->Offset (ta);
 	Data *du = dynamic_cast<Data *> (it->BaseType());
 	if (!du || !TypeFactory::isStructure (du)) {
-	  fprintf (stderr, "Could not find identifier `");
-	  orig->Print (stderr);
-	  fprintf (stderr, "' within process `%s'\n", obj->getProc()->getName());
+	  fprintf (LKERR, "Could not find identifier `");
+	  orig->Print (LKERR);
+	  fprintf (LKERR, "' within process `%s'\n", obj->getProc()->getName());
 	  return 0;
 	}
 	int field_i, field_b;
 	int ni, nb;
 	du->getStructCount (&nb, &ni);
 	if (!du->getStructOffsetPair (tail, &field_b, &field_i)) {
-	  fprintf (stderr, "Could not find identifier `");
-	  orig->Print (stderr);
-	  fprintf (stderr, "' within process `%s'\n", obj->getProc()->getName());
+	  fprintf (LKERR, "Could not find identifier `");
+	  orig->Print (LKERR);
+	  fprintf (LKERR, "' within process `%s'\n", obj->getProc()->getName());
 	  return 0;
 	}
 	if (type == 1) {
@@ -727,9 +821,9 @@ static int id_obj_to_siminfo (ActSimObj *obj,
       id->setArray (ta);
     }
     if (!res) {
-      fprintf (stderr, "Could not find identifier `");
-      orig->Print (stderr);
-      fprintf (stderr, "' within process `%s'\n", obj->getProc()->getName());
+      fprintf (LKERR, "Could not find identifier `");
+      orig->Print (LKERR);
+      fprintf (LKERR, "' within process `%s'\n", obj->getProc()->getName());
       return 0;
     }
   }
@@ -745,7 +839,7 @@ static int id_to_siminfo_raw (char *s,
 {
   ActId *id = my_parse_id (s);
   if (!id) {
-    fprintf (stderr, "Could not parse `%s' into an identifier\n", s);
+    fprintf (LKERR, "Could not parse `%s' into an identifier\n", s);
     return 0;
   }
 
@@ -755,7 +849,7 @@ static int id_to_siminfo_raw (char *s,
   int res;
   
   if (!obj) {
-    fprintf (stderr, "Could not find `%s' in simulation\n", s);
+    fprintf (LKERR, "Could not find `%s' in simulation\n", s);
     delete id;
     return 0;
   }
@@ -824,6 +918,244 @@ static int id_to_siminfo_glob_raw (char *s,
 }
 
 
+
+/*------------------------------------------------------------------------
+ *
+ *  Entry points for external interfaces (VPI)
+ *
+ *------------------------------------------------------------------------
+ */
+
+/*
+ * Returns 1 if "s" names a Boolean (type 0) or integer (type 1) that
+ * has simulation state, and sets its type and global offset. Quiet on
+ * failure.
+ */
+int actsim_ext_lookup (const char *s, int *ptype, int *poffset)
+{
+  int ret;
+  char *tmp;
+
+  if (!glob_sim) return 0;
+  if (!_lookup_null) {
+    _lookup_null = fopen ("/dev/null", "w");
+    if (!_lookup_null) return 0;
+  }
+  tmp = Strdup (s);
+  _lookup_quiet = 1;
+  ret = id_to_siminfo_glob (tmp, ptype, poffset, NULL);
+  _lookup_quiet = 0;
+  FREE (tmp);
+  if (ret && (*ptype != 0 && *ptype != 1)) {
+    return 0;
+  }
+  return ret;
+}
+
+/*
+ * Returns 1 if "s" names a channel that has simulation state, and sets
+ * its global offset. Quiet on failure.
+ */
+int actsim_ext_lookup_chan (const char *s, int *poffset)
+{
+  int ret, type;
+  char *tmp;
+
+  if (!glob_sim) return 0;
+  if (!_lookup_null) {
+    _lookup_null = fopen ("/dev/null", "w");
+    if (!_lookup_null) return 0;
+  }
+  tmp = Strdup (s);
+  _lookup_quiet = 1;
+  ret = id_to_siminfo_glob (tmp, &type, poffset, NULL);
+  _lookup_quiet = 0;
+  FREE (tmp);
+  if (ret && type != 2) {
+    return 0;
+  }
+  return ret;
+}
+
+static void _ext_propagate (int type, int offset)
+{
+  SimDES **arr;
+  arr = glob_sim->getFO (offset, type);
+  glob_dummy->setGid (offset);
+  for (int i=0; i < glob_sim->numFanout (offset, type); i++) {
+    ActSimDES *p = dynamic_cast <ActSimDES *> (arr[i]);
+    Assert (p, "Hmm?");
+    p->propagate (glob_dummy);
+  }
+}
+
+/*
+ * Variables that the environment (the "set" command, a VPI
+ * application) has driven. actsim_ext_reset keeps their values.
+ */
+static struct iHashtable *_ext_driven = NULL;
+
+static void _ext_mark_driven (int type, int offset)
+{
+  unsigned long key = ((unsigned long)type) | (((unsigned long)offset) << 2);
+  if (!_ext_driven) {
+    _ext_driven = ihash_new (8);
+  }
+  if (!ihash_lookup (_ext_driven, key)) {
+    ihash_add (_ext_driven, key);
+  }
+}
+
+/*
+ * Set a Boolean at a global offset to val (0, 1, or 2 for X) as the
+ * environment, and wake up its fanout.
+ */
+void actsim_ext_set_bool (int offset, int val)
+{
+  _ext_mark_driven (0, offset);
+  const ActSim::watchpt_bucket *nm;
+  if ((nm = glob_sim->chkWatchPt (0, offset))) {
+    int oval = glob_sim->getBool (offset);
+    if (oval != val) {
+      BigInt tm = SimDES::CurTime();
+      printf ("[");
+      tm.decPrint (stdout, 20);
+      printf ("] <[env]> ");
+      printf ("%s := %c\n", nm->s, (val == 2 ? 'X' : ((char)val + '0')));
+
+      BigInt tmpv;
+      tmpv = val;
+
+      glob_sim->recordTrace (nm, 0, ACT_CHAN_IDLE, tmpv);
+    }
+  }
+  glob_sim->setBool (offset, val);
+  _ext_propagate (0, offset);
+}
+
+/*
+ * Set an integer at a global offset as the environment, and wake up
+ * its fanout. The width of rd must be the width of the variable.
+ */
+void actsim_ext_set_int (int offset, BigInt &rd)
+{
+  _ext_mark_driven (1, offset);
+  BigInt *otmp = glob_sim->getInt (offset);
+  const ActSim::watchpt_bucket *nm;
+  if ((nm = glob_sim->chkWatchPt (1, offset))) {
+    if (*otmp != rd) {
+      BigInt tm = SimDES::CurTime();
+      printf ("[");
+      tm.decPrint (stdout, 20);
+      printf ("] <[env]> ");
+      printf ("%s := ", nm->s);
+      rd.decPrint (stdout);
+      printf (" (0x");
+      rd.hexPrint (stdout);
+      printf (")\n");
+
+      glob_sim->recordTrace (nm, 1, ACT_CHAN_IDLE, rd);
+    }
+  }
+  glob_sim->setInt (offset, rd);
+  _ext_propagate (1, offset);
+}
+
+static bool _ext_kill_event (Event *e)
+{
+  if (!actsim_vpi_owns (e->getObj())) {
+    /* dropped, without being run, when its time comes */
+    e->Remove ();
+  }
+  return false;
+}
+
+static SDF *_read_sdf (void)
+{
+  SDF *sdf_data = NULL;
+  if (config_exists ("sim.sdf_file")) {
+    sdf_data = new SDF (config_get_int ("sim.sdf_mangled_names") ? true : false);
+    if (!sdf_data->Read (config_get_string ("sim.sdf_file"))) {
+      warning ("SDF file `%s': reading failed; omitting.",
+	       config_get_string ("sim.sdf_file"));
+      delete sdf_data;
+      sdf_data = NULL;
+    }
+  }
+  return sdf_data;
+}
+
+/*
+ * Bring the design back to its initial state without restarting
+ * actsim: the simulation is built again as at start-up, so every
+ * variable, channel and process starts over. What is kept:
+ *   - the current time, and the pending events of VPI applications;
+ *   - the values of the variables driven by the environment;
+ *   - watch/trace/break points, open trace files and the options set
+ *     by commands (random delays, seed, warnings, filter).
+ * Pending events of the design are dropped. Must not be called from
+ * inside an event of the design.
+ */
+int actsim_ext_reset (void)
+{
+  struct driven_val {
+    int type, off, bval;
+    BigInt ival;
+  };
+  driven_val *vals = NULL;
+  int nvals = 0;
+
+  if (_ext_driven && _ext_driven->n > 0) {
+    ihash_iter_t it;
+    ihash_bucket_t *b;
+    vals = new driven_val[_ext_driven->n];
+    ihash_iter_init (_ext_driven, &it);
+    while ((b = ihash_iter_next (_ext_driven, &it))) {
+      vals[nvals].type = b->key & 0x3;
+      vals[nvals].off = b->key >> 2;
+      if (vals[nvals].type == 0) {
+	vals[nvals].bval = glob_sim->getBool (vals[nvals].off);
+      }
+      else {
+	vals[nvals].ival = *(glob_sim->getInt (vals[nvals].off));
+      }
+      nvals++;
+    }
+  }
+
+  SimDES::matchPendingEvent (_ext_kill_event);
+
+  ActSimCore::Settings keep;
+  glob_sim->moveSettingsTo (&keep);
+  delete glob_sim;
+  /* the model substitutions were reported when the design was first built */
+  int subst = Act::lang_subst;
+  Act::lang_subst = 0;
+  glob_sim = new ActSim (glob_top, _read_sdf ());
+  Act::lang_subst = subst;
+  glob_sim->takeSettings (&keep);
+  glob_sim->runInit ();
+  ActExclConstraint::_sc = glob_sim;
+
+  for (int i=0; i < nvals; i++) {
+    if (vals[i].type == 0) {
+      if (vals[i].bval != 2) {
+	glob_sim->setBool (vals[i].off, vals[i].bval);
+	_ext_propagate (0, vals[i].off);
+      }
+    }
+    else {
+      glob_sim->setInt (vals[i].off, vals[i].ival);
+      _ext_propagate (1, vals[i].off);
+    }
+  }
+  if (vals) {
+    delete [] vals;
+  }
+  return 1;
+}
+
+
 int process_set (int argc, char **argv)
 {
   if (argc != 3) {
@@ -858,23 +1190,7 @@ int process_set (int argc, char **argv)
       fprintf (stderr, "Boolean must be set to either 0, 1, or X\n");
       return LISP_RET_ERROR;
     }
-    const ActSim::watchpt_bucket *nm;
-    if ((nm = glob_sim->chkWatchPt (0, offset))) {
-      int oval = glob_sim->getBool (offset);
-      if (oval != val) {
-	BigInt tm = SimDES::CurTime();
-	printf ("[");
-	tm.decPrint (stdout, 20);
-	printf ("] <[env]> ");
-	printf ("%s := %c\n", nm->s, (val == 2 ? 'X' : ((char)val + '0')));
-
-	BigInt tmpv;
-	tmpv = val;
-
-	glob_sim->recordTrace (nm, type, ACT_CHAN_IDLE, tmpv);
-      }
-    }
-    glob_sim->setBool (offset, val);
+    actsim_ext_set_bool (offset, val);
   }
   else if (type == 1) {
     BigInt *otmp = glob_sim->getInt (offset);
@@ -890,36 +1206,12 @@ int process_set (int argc, char **argv)
       return LISP_RET_ERROR;
     }
 
-    const ActSim::watchpt_bucket *nm;
-    if ((nm = glob_sim->chkWatchPt (1, offset))) {
-      if (*otmp != rd) {
-	BigInt tm = SimDES::CurTime();
-	printf ("[");
-	tm.decPrint (stdout, 20);
-	printf ("] <[env]> ");
-	printf ("%s := ", nm->s);
-	rd.decPrint (stdout);
-	printf (" (0x");
-	rd.hexPrint (stdout);
-	printf (")\n");
-
-	glob_sim->recordTrace (nm, type, ACT_CHAN_IDLE, rd);
-      }
-    }
-    glob_sim->setInt (offset, rd);
+    actsim_ext_set_int (offset, rd);
   }
   else {
     fatal_error ("Should not be here");
   }
 
-  SimDES **arr;
-  arr = glob_sim->getFO (offset, type);
-  glob_dummy->setGid (offset);
-  for (int i=0; i < glob_sim->numFanout (offset, type); i++) {
-    ActSimDES *p = dynamic_cast <ActSimDES *> (arr[i]);
-    Assert (p, "Hmm?");
-    p->propagate (glob_dummy);
-  }
   return LISP_RET_TRUE;
 }
 
@@ -2106,6 +2398,11 @@ struct LispCliCommand Cmds[] = {
   { "step", "[n] - run the next [n] events", process_step },
   { "advance", "<delay> - run for <delay> time", process_advance },
   { "cycle", "- run until simulation stops", process_cycle },
+  { "vpi_run", "- hand the simulation to the VPI applications loaded with -l", process_vpi_run },
+  { "vpi_reset_on", "<name> [0|1] - during vpi_run, re-initialize the design when the VPI application drives <name> to the level (default 1)", process_vpi_reset_on },
+  { "vpi_clock", "<name> - show the channel ports of the top-level process to the VPI application as valid/ready pins, clocked by the rising edges of <name>", process_vpi_clock },
+  { "vpi_chan_pins", "<valid> <ready> <data> - names of the pins of a channel port (before vpi_clock; default: valid ready data)", process_vpi_chan_pins },
+  { "vpi_chan_depth", "<n> - words a channel port takes from its pins ahead of the design before ready drops (default 2)", process_vpi_chan_depth },
 
   { "pending", "- dump pending events", process_pending },
   
@@ -2213,8 +2510,16 @@ int main (int argc, char **argv)
   double d;
   int do_inline = 0;
   int monitors = 0;
-  while ((ch = getopt (argc, argv, "mS:p:nit:")) != -1) {
+  list_t *vpi_libs = list_new ();
+
+  actsim_vpi_set_args (argc, argv);
+  
+  while ((ch = getopt (argc, argv, "mS:p:nit:l:")) != -1) {
     switch (ch) {
+    case 'l':
+      list_append (vpi_libs, Strdup (optarg));
+      break;
+      
     case 'm':
       monitors = 1;
       break;
@@ -2313,16 +2618,7 @@ int main (int argc, char **argv)
   glob_sp->run (p);
 
   /* check if we have an SDF file specified */
-  SDF *sdf_data = NULL;
-  if (config_exists ("sim.sdf_file")) {
-    sdf_data = new SDF (config_get_int ("sim.sdf_mangled_names") ? true : false);
-    if (!sdf_data->Read (config_get_string ("sim.sdf_file"))) {
-      warning ("SDF file `%s': reading failed; omitting.",
-	       config_get_string ("sim.sdf_file"));
-      delete sdf_data;
-      sdf_data = NULL;
-    }
-  }
+  SDF *sdf_data = _read_sdf ();
   
   if (monitors) {
     ActExclMonitor::enable = true;
@@ -2338,6 +2634,13 @@ int main (int argc, char **argv)
 
 
   signal (SIGINT, signal_handler);
+
+  for (listitem_t *li = list_first (vpi_libs); li; li = list_next (li)) {
+    if (!actsim_vpi_load ((char *) list_value (li))) {
+      fatal_error ("Could not load VPI application `%s'",
+		   (char *) list_value (li));
+    }
+  }
 
   LispInit ();
   LispCliInit (NULL, ".actsim_history", "actsim> ", Cmds,

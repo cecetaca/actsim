@@ -343,9 +343,51 @@ class ActSimCore {
   void setState (ActSimState *);
 
   BigInt *getInt (int x) { return state->getInt (x); }
-  void setInt (int x, BigInt &v) { state->setInt (x, v); }
+  void setInt (int x, BigInt &v) {
+    state->setInt (x, v);
+    if (__builtin_expect (_ext_n != 0, 0)) { extNotify (1, x); }
+  }
   int getBool (int x) { return state->getBool (x); }
-  bool setBool (int x, int v) { return state->setBool (x, v); }
+  bool setBool (int x, int v) {
+    bool ret = state->setBool (x, v);
+    if (__builtin_expect (_ext_n != 0, 0)) { extNotify (0, x); }
+    return ret;
+  }
+
+  /*
+   * External observers (used by the VPI layer). A cookie can be
+   * attached to a Boolean (type 0) or integer (type 1) at a global
+   * offset; every write to that variable then calls extChanged with
+   * the cookie. The function is expected to queue the notification:
+   * it is called from the middle of an event, before the fanout of
+   * the variable has been updated.
+   */
+  void extWatch (int type, unsigned long off, void *cookie);
+  void extUnwatch (int type, unsigned long off);
+  void extNotify (int type, unsigned long off);
+  static void (*extChanged) (void *cookie);
+
+  /*
+   * What the user set up on a simulation and that must survive when
+   * the simulation is rebuilt in place (see actsim_ext_reset):
+   * watch, trace and break points, external observers, open trace
+   * files, the log filter and the delay/warning options. Global
+   * offsets are the same in the rebuilt simulation, so the tables
+   * carry over as they are.
+   */
+  struct Settings {
+    struct iHashtable *W, *B, *X;
+    int ext_n;
+    act_extern_trace_func_t *trfn[TRACE_NUM_FORMATS];
+    act_trace_t *tr[TRACE_NUM_FORMATS];
+    int have_filter;
+    regex_t match;
+    unsigned int sim_rand_when, sim_rand, sim_rand_excl, on_warning;
+    unsigned int rand_min, rand_max;
+    unsigned seed;
+  };
+  void moveSettingsTo (Settings *s);   /* leaves this object without them */
+  void takeSettings (Settings *s);
   int isSpecialBool (int x)  { return state->isSpecialBool (x); }
   bool isHazard (int x) { return state->isHazard (x); }
   
@@ -724,6 +766,8 @@ protected:
 
   struct iHashtable *_W;		/* watchpoints */
   struct iHashtable *_B;		/* breakpoints */
+  struct iHashtable *_X;		/* external observers */
+  int _ext_n;				/* number of entries in _X */
 
   act_extern_trace_func_t *_trfn[TRACE_NUM_FORMATS];
   act_trace_t *_tr[TRACE_NUM_FORMATS];
