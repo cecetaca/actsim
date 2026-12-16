@@ -107,8 +107,10 @@ int actsim_ext_next_time (unsigned long *t);
  * and process starts over, and the pending events are dropped, except
  * those of the objects named with actsim_ext_keep_events. Time, the
  * values of the variables driven by the environment, watch/trace/break
- * points and the options set by commands are kept. Not from inside an
- * event of the design.
+ * points and the options set by commands are kept. The design is
+ * initialized with its own delays, also when random delays are on. Not
+ * from inside an event of the design. Returns 0, with nothing done, if
+ * the time is too large to be kept (2^64 units).
  */
 int actsim_ext_reset (void);
 void actsim_ext_keep_events (SimDES *obj);

@@ -192,16 +192,84 @@ void actsim_ext_keep_events (SimDES *obj)
   _ext_keep.push_back (obj);
 }
 
-static bool _ext_kill_event (Event *e)
+/* an object with no behaviour: an event of it only tells or moves the time */
+class ExtTimeMark : public SimDES {
+public:
+  int Step (Event *ev) { return 1; }
+};
+
+struct ext_kept_event {
+  SimDES *obj;
+  int type;
+  void *cause;
+  unsigned long at;
+};
+
+static ExtTimeMark *_ext_mark = NULL;
+static unsigned long _ext_mark_at;
+static std::vector<ext_kept_event> _ext_kept;
+
+static bool _ext_note_event (Event *e, unsigned long tm)
 {
+  if (e->getObj () == _ext_mark) {
+    _ext_mark_at = tm;
+    return false;
+  }
   for (size_t i = 0; i < _ext_keep.size (); i++) {
     if (e->getObj () == _ext_keep[i]) {
-      return false;
+      ext_kept_event k;
+      k.obj = e->getObj ();
+      k.type = e->getType ();
+      k.cause = e->getCause ();
+      k.at = tm;
+      _ext_kept.push_back (k);
+      break;
     }
   }
-  /* dropped, without being run, when its time comes */
-  e->Remove ();
   return false;
+}
+
+/*
+ * Drop the pending events, except those of the objects to keep. An
+ * event that is only cancelled (Event::Remove) stays in the queue until
+ * its time comes, naming an object of the simulation that is about to
+ * be deleted, and what scans the queue (ActSim::runInit, for one) would
+ * read that object. So the queue is emptied. That also sets the time
+ * to zero: the time is put back, and then the events to keep, each at
+ * its time. Returns 0 if the time cannot be put back.
+ */
+static int _ext_drop_events (void)
+{
+  const unsigned long step = 0x40000000UL;
+  BigInt now = SimDES::CurTime ();
+  for (int i = 1; i < now.getLen (); i++) {
+    if (now.getVal (i) != 0) {
+      return 0;
+    }
+  }
+  unsigned long t = now.getVal (0);
+
+  if (!_ext_mark) {
+    _ext_mark = new ExtTimeMark ();
+  }
+  /* an event at the current time tells what the queue calls now */
+  new Event (_ext_mark, 0, 0);
+  _ext_kept.clear ();
+  SimDES::matchPendingEvent (_ext_note_event);
+
+  SimDES::Init ();
+  while (t > 0) {
+    unsigned long d = (t > step) ? step : t;
+    new Event (_ext_mark, 0, (int) d);
+    SimDES::Advance (1);
+    t -= d;
+  }
+  for (size_t i = 0; i < _ext_kept.size (); i++) {
+    new Event (_ext_kept[i].obj, _ext_kept[i].type,
+	       (int) (_ext_kept[i].at - _ext_mark_at), _ext_kept[i].cause);
+  }
+  _ext_kept.clear ();
+  return 1;
 }
 
 /*
@@ -211,7 +279,8 @@ static bool _ext_kill_event (Event *e)
  *   - the values of the variables driven by the environment;
  *   - watch/trace/break points, open trace files and the options set
  *     by commands (random delays, seed, warnings, filter).
- * Pending events of the design are dropped.
+ * Pending events of the design are dropped. Returns 0, with nothing
+ * done, if that cannot be.
  */
 int actsim_ext_reset (void)
 {
@@ -221,6 +290,12 @@ int actsim_ext_reset (void)
   };
   driven_val *vals = NULL;
   int nvals = 0;
+
+  if (!_ext_drop_events ()) {
+    fprintf (stderr, "actsim: the design cannot be initialized again: the "
+	     "time is past 2^64 units\n");
+    return 0;
+  }
 
   if (_ext_driven && _ext_driven->n > 0) {
     ihash_iter_t it;
@@ -240,8 +315,6 @@ int actsim_ext_reset (void)
     }
   }
 
-  SimDES::matchPendingEvent (_ext_kill_event);
-
   ActSimCore::Settings keep;
   glob_sim->moveSettingsTo (&keep);
   delete glob_sim;
@@ -250,8 +323,22 @@ int actsim_ext_reset (void)
   Act::lang_subst = 0;
   glob_sim = new ActSim (actsim_top (), actsim_read_sdf ());
   Act::lang_subst = subst;
+  /*
+   * The design is initialized as it is at start-up, which comes before
+   * any command: with its own delays. The reset phase only waits a
+   * fixed time for the circuits to settle (sim.reset_rounds), and
+   * random delays can be far longer than that.
+   */
+  unsigned int rnd = keep.sim_rand;
+  keep.sim_rand = 0;
   glob_sim->takeSettings (&keep);
   glob_sim->runInit ();
+  if (rnd == 1) {
+    glob_sim->setRandom (keep.sim_rand_when != 0);
+  }
+  else if (rnd == 2) {
+    glob_sim->setRandom (keep.rand_min, keep.rand_max, keep.sim_rand_when != 0);
+  }
   ActExclConstraint::_sc = glob_sim;
 
   for (int i=0; i < nvals; i++) {

@@ -37,8 +37,10 @@ async def test_reset_with_init_block(dut):
     t0 = get_sim_time("ps")
     dut.rst.value = 1
     await RisingEdge(dut.clk)
-    dut._log.info("first clock edge after reset at %d ps (reset at %d ps)",
-                  get_sim_time("ps"), t0)
+    t1 = get_sim_time("ps")
+    dut._log.info("first clock edge after reset at %d ps (reset at %d ps)", t1, t0)
+    # the reset keeps the time and the testbench's timers
+    assert t0 < t1 <= t0 + 50000, f"clock edge at {t1} ps after a reset at {t0} ps"
     await count(dut, 2)
     held = int(dut.q.value)
     dut.rst.value = 0

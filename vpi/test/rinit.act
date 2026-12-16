@@ -25,10 +25,28 @@ defproc stage (bool ok)
   }
 }
 
+/*
+ * A slow ring that never stops once Reset is low, so that one of its
+ * events is pending, far ahead, whenever the testbench resets the design.
+ * The design it belongs to is thrown away then: that event must be gone
+ * too, or the next initialization finds it and reads the deleted gate.
+ */
+defproc ring (bool a)
+{
+  bool b, c;
+  prs {
+    [after=700] Reset | c => a-
+    [after=900] a => b-
+    [after=1100] b => c-
+  }
+}
+
 defproc rinit (bool clk, rst; int<8> q; bool ok)
 {
   ctr c(clk, rst, q);
   stage s(ok);
+  bool osc;
+  ring r(osc);
 }
 
 Initialize {
