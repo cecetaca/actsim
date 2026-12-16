@@ -14,6 +14,7 @@ reg [69:0] wout;
 reg [3:0] bus;
 reg [3:0] obus;
 reg enq;
+reg nb0;
 integer h, i, errors, checks;
 reg exp_q;
 reg [7:0] exp_qd;
@@ -51,6 +52,9 @@ initial
     $to_actsim_vec (".bus", 3, 0, "b", 0, 3);
     $from_actsim_vec ("o", 0, 3, ".obus", 0, 3);
     $from_actsim ("enq", ".enq");
+    // the inverse of b[0], tied by itself: it shows which element of bus
+    // the _vec task gave to b[0]
+    $from_actsim ("nb0", ".nb0");
 
     // the sampler: 20 clock cycles of 10 ns
     #763;
@@ -72,6 +76,7 @@ initial
        bus = i;
        #1000;
        check (obus === {bus[0], bus[1], bus[2], bus[3]}, "obus");
+       check (nb0 === ~bus[3], "nb0: bus[3] drives b[0]");
     end
     // an unknown value crosses in both directions (through the production
     // rules: a CHP assignment does not pass it on)

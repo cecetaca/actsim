@@ -1,7 +1,8 @@
 /*
  * Design for the plug-in tests: a clocked sampler in CHP (bool, 8-bit
- * and 70-bit integers), four buffers in production rules (arrays), and
- * an inverter whose input is only set from the actsim side.
+ * and 70-bit integers), four buffers in production rules (arrays), an
+ * inverter whose input is only set from the actsim side, and one on the
+ * first element of the array (it shows which element is which).
  */
 defproc samp (bool clk, d; int<8> din; int<70> win;
 	      bool q; int<8> qd; int<70> wout)
@@ -30,9 +31,10 @@ defproc inv (bool a, y)
 
 defproc pins (bool clk, d; int<8> din; int<70> win;
 	      bool q; int<8> qd; int<70> wout;
-	      bool b[4]; bool o[4]; bool en, enq)
+	      bool b[4]; bool o[4]; bool en, enq; bool nb0)
 {
   samp s (clk, d, din, win, q, qd, wout);
   bufs f (b, o);
   inv e (en, enq);
+  inv t (b[0], nb0);
 }

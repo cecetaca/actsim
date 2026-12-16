@@ -81,7 +81,7 @@ done
 build ring_wrong ring.v +define+EXPECT=310 && sim ring_wrong ring_wrong && \
   expect ring_wrong "$OUT/ring_wrong.log" "^FAIL ring" "^PASS"
 
-build pins pins.v && sim pins pins && expect pins "$OUT/pins.log" "^PASS pins: 82 checks" "FAIL"
+build pins pins.v && sim pins pins && expect pins "$OUT/pins.log" "^PASS pins: 98 checks" "FAIL"
 
 if build cases cases.v; then
   c() { n=$1; shift; sim cases case$n +case=$n; expect case$n "$OUT/case$n.log" "$@"; }
