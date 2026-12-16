@@ -31,7 +31,10 @@ OBJS=actsim.o core.o main.o \
 	vpi_actsim.o
 
 
-SRCS=$(OBJS:.o=.cc)
+# the VPI provider is in vpi/
+VPISRC=vpi/vpi_actsim.cc
+
+SRCS=$(filter-out vpi_actsim.cc,$(OBJS:.o=.cc)) $(VPISRC)
 
 include config.mk
 
@@ -43,5 +46,8 @@ include $(ACT_HOME)/scripts/Makefile.std
 
 $(EXE): $(OBJS) $(ACTPASSDEPEND) $(ACT_HOME)/lib/libtracelib.a
 	$(CXX) $(SH_EXE_OPTIONS) -rdynamic $(CFLAGS) $(OBJS) -o $(EXE) -lactannotate $(LIBACTPASS) $(LIBASIM) $(LIBACTSCMCLI) -ltracelib -lm -ldl -ledit $(LIBXYCE) -lz
+
+vpi_actsim.o: $(VPISRC)
+	$(CXX) -c $(CFLAGS) $(DFLAGS) -I. -std=$(CPPSTD) $(VPISRC) -o $@
 
 -include Makefile.deps

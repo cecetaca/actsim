@@ -32,4 +32,4 @@ __pycache__/
 *.egg-info/
 sim_build/
 results.xml
-test/vpi/runs/
+vpi/test/runs/

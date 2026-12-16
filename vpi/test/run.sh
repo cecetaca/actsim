@@ -1,13 +1,13 @@
 #!/bin/sh
 #
-# Tests of actsim's VPI layer (vpi_actsim.cc).
+# Tests of actsim's VPI layer (../vpi_actsim.cc).
 #
 #   ./run.sh [<output folder>]            (default: runs/ next to this file)
 #
 # 1. vtest.c, a VPI application written in C. It prints the order of events
 #    within a time step (value changes, write phases, timers, removal of
 #    callbacks, finish); the output must equal vtest.expect.
-# 2. If Python has cocotb: cocotb tests, run through ../../cocotb.
+# 2. If Python has cocotb: cocotb tests, run through ../cocotb.
 #      test_samp.py   plain bool and int signals (samp.act)
 #      test_rinit.py  reset of a design with its own clk and rst (rinit.act);
 #                     run a second time without the reset command, where
@@ -48,7 +48,7 @@ fail=0
 #
 # 1. C application
 #
-${CC:-cc} -shared -fPIC -I"$HERE/../.." "$HERE/vtest.c" -o "$OUT/vtest.so" || exit 1
+${CC:-cc} -shared -fPIC -I"$HERE/.." "$HERE/vtest.c" -o "$OUT/vtest.so" || exit 1
 ( cd "$OUT" &&
   { echo vpi_run | $LIMIT "$ACTTOOL" -l "$OUT/vtest.so" -cnf="$HERE/z.conf" "$HERE/samp.act" samp
     echo vpi_run | VTEST_HIER=1 $LIMIT "$ACTTOOL" -l "$OUT/vtest.so" "$HERE/hier2.act" top
@@ -78,7 +78,7 @@ ct()
   shift 3
   mkdir -p "$OUT/$name"
   ( cd "$OUT/$name" &&
-    PYTHONPATH="$HERE/../../cocotb:$HERE${PYTHONPATH:+:$PYTHONPATH}" \
+    PYTHONPATH="$HERE/../cocotb:$HERE${PYTHONPATH:+:$PYTHONPATH}" \
     COCOTB_TEST_MODULES=$mod COCOTB_RESULTS_FILE="$OUT/$name/results.xml" \
     $LIMIT $PY -m cocotb_actsim.launch --actsim "$ACTTOOL" "$@" ) > "$OUT/$name.out" 2>&1
   got=`grep -o 'TESTS=[0-9]* PASS=[0-9]* FAIL=[0-9]*' "$OUT/$name.out" | tail -1`

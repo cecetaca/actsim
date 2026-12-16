@@ -8,8 +8,8 @@ backend:
     make SIM=verilator      # SystemVerilog DUT (or icarus, xcelium, ...)
     make SIM=actsim         # ACT DUT
 
-actsim has a VPI provider (`actsim -l <lib>`, source `vpi_actsim.cc` at the
-top of this repository) and loads cocotb's stock VPI library through it.
+actsim has a VPI provider (`actsim -l <lib>`, source `../vpi_actsim.cc`) and
+loads cocotb's stock VPI library through it.
 cocotb is not patched or rebuilt. The ACT design is simulated as it is: it
 needs no clock, no reset, no pins and no wrapper. actsim shows each channel
 port of the design to the testbench as clocked valid/ready pins, and makes
@@ -24,14 +24,14 @@ actsim's own build does not look at it.
 | `examples/fifo/` | A CHP FIFO with its own cocotb test |
 | `examples/taxi_axis_register/`, `examples/taxi_axis_arb_mux/` | Makefiles that run the unchanged cocotb tests of [taxi](https://github.com/fpganinja/taxi) on ACT ports of two of its modules and on the RTL |
 | `build_local.sh` | Builds actsim in a folder of its own, without installing |
-| `../test/vpi/` | Tests of the VPI layer itself (`run.sh`) |
+| `../test/` | Tests of the VPI layer itself (`run.sh`) |
 
 ## Setup
 
 Build actsim from this checkout in the usual way. To try it without
 touching an ACT installation, build it apart:
 
-    cocotb/build_local.sh <build folder>
+    vpi/cocotb/build_local.sh <build folder>
 
 The script copies the sources to the build folder and builds
 `actsim.<arch>_<os>` there against `$ACT_HOME`. It installs nothing. Two
@@ -60,13 +60,13 @@ Makefile chooses the include:
         ACTSIM_CLOCK     = clk
         ACTSIM_RESET     = rst
         ACTSIM_CHAN_PINS = tvalid tready tdata
-        include <actsim checkout>/cocotb/cocotb_actsim/makefiles/Makefile.actsim
+        include <actsim checkout>/vpi/cocotb/cocotb_actsim/makefiles/Makefile.actsim
     else
         include $(shell cocotb-config --makefiles)/Makefile.sim
     endif
 
 (`python -m cocotb_actsim.config --makefile` prints that path; `pip install -e
-cocotb` would add it as the command `cocotb-actsim-config`, which has not
+vpi/cocotb` would add it as the command `cocotb-actsim-config`, which has not
 been tried yet.) `COCOTB_TEST_MODULES`, `COCOTB_TEST_FILTER`,
 `COCOTB_RESULTS_FILE` and `WAVES=1` (VCD in `$(SIM_BUILD)`) work as usual.
 The variables specific to actsim are listed at the top of `Makefile.actsim`:
@@ -97,7 +97,7 @@ the process does not declare are reported and ignored.
 Test files that call `cocotb_test.simulator.run(simulator="verilator", ...)`
 run on actsim without an edit:
 
-    SIM=actsim ACTSIM=<binary> PYTHONPATH=<actsim checkout>/cocotb \
+    SIM=actsim ACTSIM=<binary> PYTHONPATH=<actsim checkout>/vpi/cocotb \
       ACT_TOPLEVEL=taxi::axis::axis_register ACT_SOURCES=<file> ACT_INCLUDE_DIRS=<folder> \
       ACTSIM_CLOCK=clk ACTSIM_RESET=rst ACTSIM_CHAN_PINS='tvalid tready tdata' \
       pytest -p cocotb_actsim.pytest_plugin test_foo.py
@@ -215,7 +215,7 @@ The actsim command behind it is `vpi_reset_on <name> [0|1]`, given after
   nothing; pulse inactive first in that case.
 - A design with a global `Initialize { }` block, or with channels split
   into wires, takes simulated time to initialize (1 ns for the two-block
-  `Initialize` of `test/vpi/rinit.act`). Timers that expire during that time
+  `Initialize` of `vpi/test/rinit.act`). Timers that expire during that time
   fire right after it, so the clock edge in progress is stretched once.
 - The design is built again from the elaborated netlist on every reset.
 
@@ -302,13 +302,13 @@ must fail:
 
 ## What was checked (2026-12-16, cocotb 2.0.1, Python 3.11)
 
-`test/vpi/run.sh` repeats the first rows. Every design is simulated as it
+`vpi/test/run.sh` repeats the first rows. Every design is simulated as it
 is, without an ACT wrapper.
 
 | Check | Result |
 |---|---|
 | actsim's own `test/` suite, VPI not loaded | all pass |
-| C VPI application `test/vpi/vtest.c` (callback order, write phases, removal, timers, finish) | output as expected |
+| C VPI application `vpi/test/vtest.c` (callback order, write phases, removal, timers, finish) | output as expected |
 | cocotb smoke tests on plain signals, `test_samp.py` | 6 of 6 |
 | Reset on a design with its own `clk`/`rst` and an `Initialize` block, `test_rinit.py` | 2 of 2; both fail with the reset off; without a clock given, a wrong reset name stops the run before any test |
 | Channel ports of every kind, `test_chan.py` | 13 of 13; also with depth 1, and with random delays, seeds 1-5 |
@@ -329,7 +329,7 @@ is, without an ACT wrapper.
 
 The cost of the VPI hooks with VPI not loaded was about 3% in an earlier
 measurement (6.35 s -> 6.52 s CHP, 4.02 s -> 4.11 s PRS, 40 M steps of
-`test/vpi/bench.act`).
+`vpi/test/bench.act`).
 
 Not tried: cocotb 1.x, `pip install`, the cocotb 2.x runner class
 (`cocotb_actsim.runner.Actsim`), circuit-level designs.

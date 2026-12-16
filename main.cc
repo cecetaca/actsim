@@ -93,7 +93,7 @@ int is_rand_excl()
   return glob_sim->isRandomChoice();
 }
 
-/* vpi_actsim.cc */
+/* vpi/vpi_actsim.cc */
 int actsim_vpi_load (const char *spec);
 int actsim_vpi_run (void);
 void actsim_vpi_set_args (int argc, char **argv);

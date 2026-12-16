@@ -5,7 +5,7 @@
 # (a shared one, say). The checkout is only read: its files are copied to
 # the build folder and built there against the ACT installation in $ACT_HOME.
 #
-#   cocotb/build_local.sh <build folder>
+#   vpi/cocotb/build_local.sh <build folder>
 #
 # Files with uncommitted changes are built as they are.
 #
@@ -20,7 +20,7 @@ if [ -z "$ACT_HOME" ]; then
   exit 2
 fi
 
-SRC=$(cd "$(dirname "$0")/.." && pwd)
+SRC=$(cd "$(dirname "$0")/../.." && pwd)
 mkdir -p "$1"
 OUT=$(cd "$1" && pwd)
 
