@@ -1,0 +1,23 @@
+/*
+ * Example DUT: a three-place FIFO of W-bit words, written as CHP. It has
+ * no clock, reset or pins: actsim shows its two channel ports to the
+ * testbench as s.valid/ready/data and m.valid/ready/data.
+ */
+template<pint W>
+defproc buf1 (chan?(int<W>) I; chan!(int<W>) O)
+{
+  int<W> x;
+  chp {
+    *[ I?x; O!x ]
+  }
+}
+
+export template<pint W>
+defproc fifo (chan?(int<W>) s; chan!(int<W>) m)
+{
+  buf1<W> b[3];
+  b[0].I = s;
+  b[0].O = b[1].I;
+  b[1].O = b[2].I;
+  b[2].O = m;
+}

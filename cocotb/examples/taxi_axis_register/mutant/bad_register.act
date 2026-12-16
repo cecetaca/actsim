@@ -1,0 +1,26 @@
+/*
+ * Negative controls: a broken register with the ports of taxi's
+ * axis_register, for taxi's register testbench.
+ * MUT selects the bug: 1 = flips bit 0 of tdata in beats with tlast,
+ *                      2 = drops tlast of every 5th beat,
+ *                      3 = swaps two consecutive beats now and then.
+ */
+import "lib/taxi/src/axis/rtl/taxi_axis_if.act";
+
+template<pint DATA_W, ID_W, DEST_W, USER_W, MUT>
+defproc bad_register (chan?(taxi::axis::beat<DATA_W,ID_W,DEST_W,USER_W>) s_axis;
+                      chan!(taxi::axis::beat<DATA_W,ID_W,DEST_W,USER_W>) m_axis)
+{
+  taxi::axis::beat<DATA_W,ID_W,DEST_W,USER_W> b, b2;
+  int<8> n;
+  chp {
+    n := 0;
+    *[ s_axis?b; n := n + 1;
+       [ MUT = 1 & b.tlast -> b.tdata := b.tdata ^ 1; m_axis!b
+      [] MUT = 2 & n = 5 -> b.tlast := false; n := 0; m_axis!b
+      [] MUT = 3 & n = 37 -> s_axis?b2; m_axis!b2; m_axis!b; n := 0
+      [] else -> m_axis!b
+       ]
+     ]
+  }
+}

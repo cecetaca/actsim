@@ -1,0 +1,13 @@
+/*
+ * A design with a clock pin of its own next to channel ports, for
+ * test_mix.py: n counts the rising edges of clk; s -> m adds one.
+ */
+defproc mix (bool? clk; chan?(int<8>) s; chan!(int<8>) m)
+{
+  int<8> x;
+  int<16> n;
+  chp {
+    n := 0; *[ [clk]; n := n + 1; [~clk] ],
+    *[ s?x; m!(x + 1) ]
+  }
+}

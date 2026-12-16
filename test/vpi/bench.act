@@ -1,0 +1,32 @@
+/* timing workload: no output, only variable and channel activity */
+defproc stage (chan?(int<32>) I; chan!(int<32>) O)
+{
+  int<32> x; bool b;
+  chp { *[ I?x; b := (x & 1) = 1; x := x + 1; b := ~b; O!x ] }
+}
+
+defproc first (chan?(int<32>) I; chan!(int<32>) O)
+{
+  int<32> x; bool b;
+  chp { x := 0; O!x; *[ I?x; b := (x & 1) = 1; x := x + 1; b := ~b; O!x ] }
+}
+
+defproc test ()
+{
+  first f; stage s[7];
+  f.O = s[0].I;
+  (i:6: s[i].O = s[i+1].I;)
+  s[6].O = f.I;
+}
+
+defproc osc ()
+{
+  bool a, b, c, d, e;
+  prs {
+    a => b-
+    b => c-
+    c => d-
+    d => e-
+    e => a-
+  }
+}

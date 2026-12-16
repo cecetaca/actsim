@@ -53,3 +53,12 @@ Building `actsim`:
 
 To start a simulation, use `actsim <file.act> <top-level-process>`. 
 More information on running a simulation is [available](https://avlsi.csl.yale.edu/act/doku.php?id=tools:actsim).
+
+### VPI and cocotb
+
+`actsim -l <lib>` loads a VPI application (a shared library with the standard `vlog_startup_routines`), and the command `vpi_run` runs the simulation under it.
+The VPI functions provided are the ones [cocotb](https://www.cocotb.org) uses, so that a cocotb testbench written for the Verilog version of a design can be run on its ACT version: channel ports of the top-level process can be shown to the testbench as clocked valid/ready pins (`vpi_clock`), and a reset signal can re-initialize the design (`vpi_reset_on`).
+
+   * The provider is `vpi_actsim.cc`; the comment at its top describes what a VPI application sees and the scheduling within a time step; `help` at the actsim prompt lists the `vpi_` commands.
+   * The `cocotb/` directory has the cocotb side (Makefile, launcher, examples) and the documentation: see [cocotb/README.md](cocotb/README.md).
+   * Tests are in `test/vpi/` (`run.sh`); they are not part of `test/run.sh`.

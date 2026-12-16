@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cocotb-actsim"
+version = "0.1.0"
+description = "Run cocotb testbenches on ACT designs with actsim (through VPI)"
+requires-python = ">=3.8"
+dependencies = ["cocotb>=1.7", "find_libpython"]
+
+[project.scripts]
+cocotb-actsim-config = "cocotb_actsim.config:main"
+
+[project.entry-points.pytest11]
+cocotb_actsim = "cocotb_actsim.pytest_plugin"
+
+[tool.setuptools]
+packages = ["cocotb_actsim"]
+
+[tool.setuptools.package-data]
+cocotb_actsim = ["makefiles/*"]

@@ -1,0 +1,134 @@
+# Run a cocotb testbench on an ACT design with actsim.
+#
+# cocotb's Makefile.sim only knows its own simulators, so a test Makefile
+# picks this file for SIM=actsim and Makefile.sim otherwise:
+#
+#     ifeq ($(SIM),actsim)
+#         ACT_SOURCES = $(COCOTB_TOPLEVEL).act
+#         include $(shell cocotb-actsim-config --makefile)
+#     else
+#         include $(shell cocotb-config --makefiles)/Makefile.sim
+#     endif
+#
+# Variables (besides the usual COCOTB_TOPLEVEL, COCOTB_TEST_MODULES,
+# COCOTB_TEST_FILTER, COCOTB_RESULTS_FILE, WAVES, SIM_ARGS, PARAM_<NAME>):
+#
+#   ACT_SOURCES       ACT file that defines process $(COCOTB_TOPLEVEL); any
+#                     further files are only dependencies (ACT imports them)
+#   ACT_TOPLEVEL      process to simulate when it is not $(COCOTB_TOPLEVEL):
+#                     the design itself (it may be in a namespace, ns::proc)
+#                     where the Verilog testbench has a wrapper module
+#   ACTSIM_CLOCK      top-level clock: each channel port of the process is
+#                     shown to the testbench as valid/ready pins clocked by
+#                     it (port c: c.valid, c.ready, c.data or the fields of
+#                     its structure; also c_valid, ...); the clock, and the
+#                     reset of ACTSIM_RESET, are created when the design
+#                     has no such signal
+#   ACTSIM_CHAN_PINS  names of those pins, as "VALID READY DATA"
+#                     (default "valid ready data"; "tvalid tready tdata"
+#                     for AXI-Stream)
+#   ACTSIM_CHAN_DEPTH words a port takes from the testbench ahead of the
+#                     design before ready drops (default 2)
+#   ACT_INCLUDE_DIRS  folders added to ACT_PATH
+#   ACT_CONF          extra actsim configuration files
+#   ACTSIM            actsim executable with VPI support (default: actsim)
+#   ACTSIM_PRELUDE    actsim commands run before the test, `;'-separated,
+#                     e.g. "set clk 0; set rst 0"
+#   ACTSIM_RESET      top-level reset signal, as NAME (active high) or
+#                     NAME=0: when the test drives it to that level, the
+#                     ACT design is re-initialized (all of its state, like
+#                     a reset of the RTL); without it the design is only
+#                     initialized once, at time 0
+#   ACTSIM_RANDOM     1: random delays (actsim's `random')
+#   ACTSIM_TIMESCALE  actsim time unit in seconds (default: actsim's 10 ps;
+#                     1e-15 with ACTSIM_RANDOM=1, where one step can take
+#                     65535 units: the design then stays fast next to the
+#                     clock of the testbench)
+#   ACTSIM_SETTLE     actsim commands run last before the test starts
+#                     (default: none), e.g. "cycle" to run the design
+#                     until it is at rest, for a testbench that reads at
+#                     time 0 signals the design sets when it starts
+#   ACTSIM_SEED       seed for the random delays
+#
+# Exported PARAM_<NAME> variables become the template arguments of the top
+# process, matched by name; those the process does not declare are ignored.
+
+.PHONY: all
+all: sim
+
+PYTHON_BIN_RES := $(shell cocotb-config --python-bin 2>>/dev/null; echo $$?)
+PYTHON_BIN_RC := $(lastword $(PYTHON_BIN_RES))
+PYTHON_BIN := $(strip $(subst $(PYTHON_BIN_RC)QQQQ,,$(PYTHON_BIN_RES)QQQQ))
+ifneq ($(PYTHON_BIN_RC),0)
+    PYTHON_BIN := python3
+endif
+
+# the package that holds this file, for "python -m cocotb_actsim.launch"
+COCOTB_ACTSIM_ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/../..)
+export PYTHONPATH := $(COCOTB_ACTSIM_ROOT)$(if $(PYTHONPATH),:$(PYTHONPATH))
+
+# actsim honours vpiInertialDelay writes (must precede Makefile.inc)
+COCOTB_TRUST_INERTIAL_WRITES ?= 1
+TOPLEVEL_LANG ?= verilog
+
+include $(shell $(PYTHON_BIN) -m cocotb_tools.config --makefiles 2>/dev/null || $(PYTHON_BIN) -m cocotb.config --makefiles)/Makefile.inc
+
+# the usual names, including the pre-2.0 ones
+COCOTB_TOPLEVEL ?= $(TOPLEVEL)
+COCOTB_TEST_MODULES ?= $(MODULE)
+
+ifeq ($(strip $(ACT_SOURCES)),)
+    $(error ACT_SOURCES is empty: set it to the ACT file that defines $(COCOTB_TOPLEVEL))
+endif
+
+ACTSIM_LAUNCH_ARGS  = --top $(COCOTB_TOPLEVEL) --source $(firstword $(ACT_SOURCES))
+ACTSIM_LAUNCH_ARGS += $(foreach d,$(ACT_INCLUDE_DIRS),--act-path $(d))
+ACTSIM_LAUNCH_ARGS += $(foreach c,$(ACT_CONF),--conf $(c))
+ACTSIM_LAUNCH_ARGS += $(foreach a,$(SIM_ARGS) $(EXTRA_ARGS),--sim-arg=$(a))
+ifneq ($(ACTSIM),)
+    ACTSIM_LAUNCH_ARGS += --actsim $(ACTSIM)
+endif
+ifneq ($(strip $(ACTSIM_PRELUDE)),)
+    ACTSIM_LAUNCH_ARGS += --prelude '$(ACTSIM_PRELUDE)'
+endif
+ifneq ($(strip $(ACT_TOPLEVEL)),)
+    ACTSIM_LAUNCH_ARGS += --dut '$(strip $(ACT_TOPLEVEL))'
+endif
+ifneq ($(strip $(ACTSIM_CLOCK)),)
+    ACTSIM_LAUNCH_ARGS += --clock '$(strip $(ACTSIM_CLOCK))'
+endif
+ifneq ($(strip $(ACTSIM_CHAN_PINS)),)
+    ACTSIM_LAUNCH_ARGS += --chan-pins '$(strip $(ACTSIM_CHAN_PINS))'
+endif
+ifneq ($(strip $(ACTSIM_CHAN_DEPTH)),)
+    ACTSIM_LAUNCH_ARGS += --chan-depth $(strip $(ACTSIM_CHAN_DEPTH))
+endif
+ifneq ($(strip $(ACTSIM_RESET)),)
+    ACTSIM_LAUNCH_ARGS += --reset '$(strip $(ACTSIM_RESET))'
+endif
+ifeq ($(ACTSIM_RANDOM),1)
+    ACTSIM_LAUNCH_ARGS += --random
+endif
+ifneq ($(strip $(ACTSIM_TIMESCALE)),)
+    ACTSIM_LAUNCH_ARGS += --timescale $(strip $(ACTSIM_TIMESCALE))
+endif
+ifneq ($(origin ACTSIM_SETTLE),undefined)
+    ACTSIM_LAUNCH_ARGS += --settle '$(strip $(ACTSIM_SETTLE))'
+endif
+ifneq ($(ACTSIM_SEED),)
+    ACTSIM_LAUNCH_ARGS += --seed $(ACTSIM_SEED)
+endif
+ifeq ($(WAVES),1)
+    ACTSIM_LAUNCH_ARGS += --waves $(SIM_BUILD)/$(COCOTB_TOPLEVEL).vcd
+endif
+
+$(COCOTB_RESULTS_FILE): $(ACT_SOURCES) $(CUSTOM_SIM_DEPS) | $(SIM_BUILD)
+	$(RM) $(COCOTB_RESULTS_FILE)
+
+	COCOTB_TEST_MODULES='$(COCOTB_TEST_MODULES)' COCOTB_TESTCASE='$(COCOTB_TESTCASE)' COCOTB_TEST_FILTER='$(COCOTB_TEST_FILTER)' COCOTB_TOPLEVEL='$(COCOTB_TOPLEVEL)' TOPLEVEL_LANG=$(TOPLEVEL_LANG) \
+        $(SIM_CMD_PREFIX) $(PYTHON_BIN) -m cocotb_actsim.launch $(ACTSIM_LAUNCH_ARGS) $(SIM_CMD_SUFFIX)
+
+	$(call check_results)
+
+clean::
+	@$(RM) -f .actsim_history

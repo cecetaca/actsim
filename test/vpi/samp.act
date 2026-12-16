@@ -1,0 +1,8 @@
+/* spike (b): a clocked CHP process that samples d on the rising edge of clk */
+defproc samp (bool clk, d; int<8> din; bool q; int<8> qd)
+{
+  chp {
+    q-; qd := 0;
+    *[ [clk]; q := d; qd := din; log ("sampled d=", d, " din=", din); [~clk] ]
+  }
+}

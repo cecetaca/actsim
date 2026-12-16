@@ -1,0 +1,37 @@
+/*
+ * Reset test for a design whose initialization takes simulated time: the
+ * global Initialize block pulses Reset, so every re-initialization of the
+ * design advances time while the testbench's clock timer is pending.
+ *
+ * The counter only pauses while rst is high; it never clears itself. So
+ * q = 0 after a reset pulse shows that the simulator rebuilt the design.
+ */
+bool Reset;
+
+defproc ctr (bool clk, rst; int<8> q)
+{
+  chp {
+    q := 0;
+    *[ [clk]; [ rst -> skip [] ~rst -> q := q + 1 ]; [~clk] ]
+  }
+}
+
+defproc stage (bool ok)
+{
+  bool x;
+  prs {
+    Reset => x-
+    x => ok-
+  }
+}
+
+defproc rinit (bool clk, rst; int<8> q; bool ok)
+{
+  ctr c(clk, rst, q);
+  stage s(ok);
+}
+
+Initialize {
+  actions { Reset+ };
+  actions { Reset- }
+}

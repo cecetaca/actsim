@@ -1,0 +1,95 @@
+WARNING: samp<>: substituting chp model (requested prs, not found)
+product=actsim precision=-11
+top: samp (vpiModule) more=no
+  vpiNet  q size=1 vector=0 full=samp.q
+  vpiNet  d size=1 vector=0 full=samp.d
+  vpiNet  clk size=1 vector=0 full=samp.clk
+  vpiReg  qd size=8 vector=1 full=samp.qd
+  vpiReg  din size=8 vector=1 full=samp.din
+lookup clk     : vpiNet
+lookup d       : vpiNet
+lookup din     : vpiReg
+lookup q       : vpiNet
+lookup qd      : vpiReg
+lookup nosuch  : -
+lookup s       : -
+lookup s[1].q  : -
+lookup s[2].q  : -
+lookup bus     : -
+lookup bus[2]  : -
+lookup unused  : -
+din size=8 vector=1 value=00000000
+after immediate puts: clk=0 d=1 din=01011010
+cancel timer: 1
+[0] q    -> 0 (qd=0)
+[500] clk  rise: q=0 qd=0 (before sampling) d=1 din=90
+[500] clk  after inertial put: d=1 din=90
+[500] q    -> 1 (qd=0)
+[                 500] <>  sampled d=1 din=90
+actsim-vpi: vpi_put_value: `d' written in the read-only phase
+[500] RW   (first) q=1 d=1
+[500] RW   (second) q=1 d=1
+[500] RO   q=1 qd=90 d=1 din=17
+[500] RO   write refused: yes
+[1000] clk  fall
+[1500] clk  rise: q=1 qd=90 (before sampling) d=1 din=17
+[1500] clk  after inertial put: d=1 din=17
+[                1500] <>  sampled d=1 din=17
+actsim-vpi: vpi_put_value: `d' written in the read-only phase
+[1500] RW   (first) q=1 d=0
+[1500] RW   (second) q=1 d=0
+[1500] RO   q=1 qd=17 d=0 din=18
+[1500] RO   write refused: yes
+[2000] NEXT
+[2000] clk  fall
+[2500] clk  rise: q=1 qd=17 (before sampling) d=0 din=18
+[2500] clk  after inertial put: d=0 din=18
+[2500] clk  remove self: 1
+[2500] q    -> 0 (qd=17)
+[                2500] <>  sampled d=0 din=18
+actsim-vpi: vpi_put_value: `d' written in the read-only phase
+[2500] RW   (first) q=0 d=1
+[2500] RW   (second) q=0 d=1
+[2500] RO   q=0 qd=18 d=1 din=19
+[2500] RO   write refused: yes
+[3500] q    -> 1 (qd=18)
+[                3500] <>  sampled d=1 din=19
+[4500] finish (clk callbacks: 5)
+[4500] end of simulation
+WARNING: orbus<>: substituting chp model (requested prs, not found)
+WARNING: samp<>: substituting chp model (requested prs, not found)
+WARNING: samp<>: substituting chp model (requested prs, not found)
+product=actsim precision=-11
+top: top (vpiModule) more=no
+  vpiNet  bus size=4 vector=1 full=top.bus
+  vpiNet  clk size=1 vector=0 full=top.clk
+  vpiModule  o size=-1 vector=-1 full=top.o
+    vpiNet  any size=1 vector=0 full=top.o.any
+    vpiNet  b size=4 vector=1 full=top.o.b
+  vpiGenScope  s[0] size=-1 vector=-1 full=top.s[0]
+    vpiNet  q size=1 vector=0 full=top.s[0].q
+    vpiNet  d size=1 vector=0 full=top.s[0].d
+    vpiNet  clk size=1 vector=0 full=top.s[0].clk
+    vpiReg  qd size=8 vector=1 full=top.s[0].qd
+    vpiReg  din size=8 vector=1 full=top.s[0].din
+  vpiGenScope  s[1] size=-1 vector=-1 full=top.s[1]
+    vpiNet  q size=1 vector=0 full=top.s[1].q
+    vpiNet  d size=1 vector=0 full=top.s[1].d
+    vpiNet  clk size=1 vector=0 full=top.s[1].clk
+    vpiReg  qd size=8 vector=1 full=top.s[1].qd
+    vpiReg  din size=8 vector=1 full=top.s[1].din
+lookup clk     : vpiNet
+lookup d       : -
+lookup din     : -
+lookup q       : -
+lookup qd      : -
+lookup nosuch  : -
+lookup s       : -
+lookup s[1].q  : vpiNet
+lookup s[2].q  : -
+lookup bus     : vpiNet
+lookup bus[2]  : vpiNet
+lookup unused  : -
+bus range [3:0] value xxxx
+bus after put: 1010 bit1=1 bit0=0
+[0] end of simulation

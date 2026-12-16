@@ -25,3 +25,11 @@ _xyce.*
 
 # Formatting files
 .clang-format
+
+# cocotb and VPI test runs
+__pycache__/
+*.pyc
+*.egg-info/
+sim_build/
+results.xml
+test/vpi/runs/

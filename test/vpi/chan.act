@@ -1,0 +1,72 @@
+/*
+ * Channel ports of every supported kind, for test_chan.py. The top-level
+ * process has no clock, reset or pins: actsim shows its channel ports as
+ * valid/ready pins (vpi_clock command).
+ */
+deftype pair (int<4> a; bool b; int<70> wide; int<0> none) { }
+deftype outer (pair p; int<3> k) { }
+
+template<pint W, K>
+defproc inc (chan?(int<W>) i; chan!(int<W>) o)
+{
+  int<W> x;
+  chp { *[ i?x; o!(x + K) ] }
+}
+
+defproc inv (chan?(bool) i; chan!(bool) o)
+{
+  bool x;
+  chp { *[ i?x; o!(~x) ] }
+}
+
+defproc sbuf (chan?(outer) i; chan!(outer) o)
+{
+  outer v;
+  chp { *[ i?v; v.k := v.k + 1; v.p.b := ~v.p.b; o!v ] }
+}
+
+/* waits on probes of its inputs; bit 8 of the output tells which one */
+defproc merge (chan?(int<8>) a, b; chan!(int<9>) o)
+{
+  int<8> x;
+  chp { *[ [| #a -> a?x; o!x [] #b -> b?x; o!(x + 256) |] ] }
+}
+
+/* waits on a probe of its output: counts the words it has sent */
+defproc gen (chan!(int<8>) o)
+{
+  int<8> y;
+  chp { y := 0; *[ [#o]; o!y; y := y + 1 ] }
+}
+
+defproc chantest (chan?(int<8>) s; chan!(int<8>) m;
+                  chan?(bool) bs; chan!(bool) bm;
+                  chan?(outer) ss; chan!(outer) sm;
+                  chan?(int<8>) pa, pb; chan!(int<9>) pm;
+                  chan!(int<8>) g;
+                  chan?(int<600>) ws; chan!(int<600>) wm;
+                  chan?(int<8>) arr[3]; chan!(int<8>) arrm[3];
+                  chan?(int<8>) unused;
+                  chan(int<8>) nd)
+{
+  inc<8,1> i0;
+  i0.i = s; i0.o = m;
+
+  inv i1;
+  i1.i = bs; i1.o = bm;
+
+  sbuf i2;
+  i2.i = ss; i2.o = sm;
+
+  merge i3;
+  i3.a = pa; i3.b = pb; i3.o = pm;
+
+  gen i4;
+  i4.o = g;
+
+  inc<600,0> i5;
+  i5.i = ws; i5.o = wm;
+
+  inc<8,10> ia[3];
+  (k:3: ia[k].i = arr[k]; ia[k].o = arrm[k]; )
+}

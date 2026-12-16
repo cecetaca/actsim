@@ -1,0 +1,24 @@
+/* hierarchy seen through VPI: instance array, bool vector, ints */
+defproc samp (bool clk, d; int<8> din; bool q; int<8> qd)
+{
+  chp {
+    q-; qd := 0;
+    *[ [clk]; q := d; qd := din; [~clk] ]
+  }
+}
+
+defproc orbus (bool b[4]; bool any)
+{
+  chp {
+    *[ [b[0] | b[1] | b[2] | b[3]]; any+; [~b[0] & ~b[1] & ~b[2] & ~b[3]]; any- ]
+  }
+}
+
+defproc top (bool clk; bool bus[4])
+{
+  samp s[2];
+  orbus o;
+  int<12> unused;
+  (i:2: s[i].clk = clk; )
+  o.b = bus;
+}
